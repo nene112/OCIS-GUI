@@ -433,7 +433,8 @@
 			'<button type="button" class="nvc-fold-h" aria-expanded="true"><span>水位</span><i class="nvc-fold-unit">m</i></button>' +
 			'<div class="nvc-chart nvc-chart-level"></div>' +
 			'</div>' +
-			'<div class="nvc-foot"><span class="nvc-live"></span><span class="nvc-foot-text"></span></div>';
+			'<div class="nvc-foot"><span class="nvc-live"></span><span class="nvc-foot-text"></span></div>' +
+			'<i class="nvc-resize" title="拖动调整大小"></i>';
 		document.body.appendChild(el);
 		state.card = el;
 		state.cardRows = {
@@ -455,6 +456,7 @@
 			close: el.querySelector('.nvc-x')
 		};
 		bindCardDrag(el);
+		bindCardResize(el);
 		bindFolds(el);
 		return el;
 	}
@@ -799,6 +801,30 @@
 		return document.body.classList.contains('dark') ? '#d5d5e2' : '#3a3d4d';
 	}
 
+	function fontScale() {
+		var n = Number(document.documentElement.style.getPropertyValue('--nvc-scale'));
+		if (!isFinite(n) || n <= 0) n = 1;
+		return n;
+	}
+
+	function scaleOptionFonts(option) {
+		var s = fontScale();
+		if (s === 1 || !option) return option;
+		function walk(node) {
+			if (!node || typeof node !== 'object') return;
+			if (Array.isArray(node)) {
+				node.forEach(walk);
+				return;
+			}
+			Object.keys(node).forEach(function (k) {
+				if (k === 'fontSize' && typeof node[k] === 'number') node[k] = Math.round(node[k] * s * 10) / 10;
+				else walk(node[k]);
+			});
+		}
+		walk(option);
+		return option;
+	}
+
 	function drawChart(card, option, slot) {
 		var dom = card.querySelector(slot || '.nvc-chart-flow');
 		if (!dom) return;
@@ -808,6 +834,7 @@
 		}
 		var chart = window.echarts.getInstanceByDom(dom);
 		if (!chart) chart = window.echarts.init(dom);
+		scaleOptionFonts(option);
 		chart.setOption(option, true);
 		if (slot === '.nvc-chart-level') card.__levelChart = chart;
 		else card.__chart = chart;
@@ -1082,6 +1109,7 @@
 			state.open = false;
 		}
 		if (card.parentNode) card.parentNode.removeChild(card);
+		syncClip();
 	}
 
 	function bindFolds(card) {
@@ -1099,6 +1127,244 @@
 				}
 				if (card === state.card && state.geom) placeCard(state.geom);
 			});
+		});
+	}
+
+	function resizeCardCharts(card) {
+		if (!card || !window.echarts) return;
+		card.querySelectorAll('.nvc-chart').forEach(function (dom) {
+			var chart = window.echarts.getInstanceByDom(dom);
+			if (chart) chart.resize();
+		});
+	}
+
+	function bindCardResize(card) {
+		var grip = card.querySelector('.nvc-resize');
+		if (!grip) return;
+		grip.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			pinCard(card);
+			var startX = ev.clientX;
+			var startY = ev.clientY;
+			var w0 = card.offsetWidth;
+			var h0 = card.offsetHeight;
+			function onMove(e) {
+				var w = Math.round(Math.max(240, Math.min(window.innerWidth - 16, w0 + (e.clientX - startX))));
+				var h = Math.round(Math.max(180, Math.min(window.innerHeight - 48, h0 + (e.clientY - startY))));
+				card.style.width = w + 'px';
+				card.style.height = h + 'px';
+				card.classList.add('is-sized');
+				resizeCardCharts(card);
+			}
+			function onUp() {
+				window.removeEventListener('pointermove', onMove);
+				window.removeEventListener('pointerup', onUp);
+			}
+			window.addEventListener('pointermove', onMove);
+			window.addEventListener('pointerup', onUp);
+		});
+	}
+
+	var FONT_KEY = 'ocisCardFontScale';
+
+	function readFontScale() {
+		var raw = localStorage.getItem(FONT_KEY);
+		if (raw == null || raw === '') return 1;
+		var n = Number(raw);
+		if (!isFinite(n)) return 1;
+		return Math.round(Math.max(0.8, Math.min(1.8, n)) * 10) / 10;
+	}
+
+	function shownCards() {
+		var list = state.pinned.filter(function (card) {
+			return card.classList.contains('is-open') && !card.classList.contains('is-stashed');
+		});
+		if (state.card && state.open && !state.card.classList.contains('is-stashed')) list.push(state.card);
+		if (!list.length && state.card && !state.card.__pinned && !state.card.classList.contains('is-stashed')) {
+			var left = parseFloat(state.card.style.left);
+			if (isFinite(left) && left > -100) list.push(state.card);
+		}
+		return list;
+	}
+
+	function syncClip() {
+		var clip = document.getElementById('nvcClip');
+		if (!clip) return;
+		var n = document.querySelectorAll('.nv-node-card.is-stashed, .nv-node-card.is-docking').length;
+		var holding = n > 0;
+		clip.classList.toggle('is-holding', holding);
+		var badge = clip.querySelector('.nvc-clip-n');
+		if (badge) {
+			badge.hidden = !holding;
+			badge.textContent = String(n);
+		}
+		var btn = clip.querySelector('.nvc-clip-btn');
+		if (btn) btn.title = holding ? '放回卡片' : '收纳当前卡片';
+	}
+
+	function clipPoint() {
+		var btn = document.querySelector('.nvc-clip-btn');
+		if (!btn) return { x: window.innerWidth - 36, y: window.innerHeight - 64 };
+		var r = btn.getBoundingClientRect();
+		return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+	}
+
+	function clearFlight(card) {
+		card.classList.remove('is-flying', 'is-docking');
+		card.style.transition = '';
+		card.style.transform = '';
+		card.style.opacity = '';
+		card.style.transformOrigin = '';
+	}
+
+	function whenFlightEnds(card, fn, ms) {
+		var ran = false;
+		function go(ev) {
+			if (ev && ev.propertyName && ev.propertyName !== 'transform') return;
+			if (ran) return;
+			ran = true;
+			card.removeEventListener('transitionend', go);
+			fn();
+		}
+		card.addEventListener('transitionend', go);
+		setTimeout(go, ms);
+	}
+
+	function stashCards() {
+		var cards = shownCards();
+		if (!cards.length || state.clipBusy) return;
+		state.clipBusy = true;
+		var c = clipPoint();
+		var pending = cards.length;
+		cards.forEach(function (card, i) {
+			card.__stashBox = {
+				left: card.style.left,
+				top: card.style.top,
+				width: card.style.width,
+				height: card.style.height
+			};
+			if (!card.__pinned) pinCard(card);
+			var rect = card.getBoundingClientRect();
+			var dx = c.x - (rect.left + rect.width / 2);
+			var dy = c.y - (rect.top + rect.height / 2);
+			card.classList.add('is-flying', 'is-docking');
+			card.style.transformOrigin = 'center center';
+			card.style.transition = 'none';
+			card.style.transform = 'translate3d(0,0,0) scale(1)';
+			card.style.opacity = '1';
+			void card.offsetWidth;
+			setTimeout(function () {
+				card.style.transition = 'transform .5s cubic-bezier(.4,0,.7,.2), opacity .38s ease';
+				card.style.transform = 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(.08)';
+				card.style.opacity = '0';
+			}, i * 28);
+			whenFlightEnds(card, function () {
+				card.classList.add('is-stashed');
+				clearFlight(card);
+				pending--;
+				if (pending <= 0) {
+					state.clipBusy = false;
+					syncClip();
+				}
+			}, 680 + i * 28);
+		});
+		syncClip();
+	}
+
+	function restoreCards() {
+		var cards = Array.prototype.slice.call(document.querySelectorAll('.nv-node-card.is-stashed'));
+		if (!cards.length || state.clipBusy) return;
+		state.clipBusy = true;
+		var c = clipPoint();
+		var pending = cards.length;
+		cards.forEach(function (card, i) {
+			var box = card.__stashBox || {};
+			card.style.left = box.left || card.style.left;
+			card.style.top = box.top || card.style.top;
+			card.style.width = box.width || '';
+			card.style.height = box.height || '';
+			card.classList.toggle('is-sized', !!(box.width || box.height));
+			var rect = card.getBoundingClientRect();
+			var dx = c.x - (rect.left + rect.width / 2);
+			var dy = c.y - (rect.top + rect.height / 2);
+			card.style.transition = 'none';
+			card.style.transformOrigin = 'center center';
+			card.style.transform = 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(.12)';
+			card.style.opacity = '1';
+			card.classList.remove('is-stashed');
+			card.classList.add('is-flying');
+			void card.offsetWidth;
+			setTimeout(function () {
+				card.style.transition = 'transform .72s cubic-bezier(.16,1.22,.3,1), opacity .45s ease';
+				card.style.transform = 'translate3d(0,0,0) scale(1)';
+				card.style.opacity = '1';
+			}, 16 + i * 40);
+			whenFlightEnds(card, function () {
+				clearFlight(card);
+				resizeCardCharts(card);
+				pending--;
+				if (pending <= 0) {
+					state.clipBusy = false;
+					syncClip();
+				}
+			}, 900 + i * 40);
+		});
+		syncClip();
+	}
+
+	function applyFontScale(next, repaint) {
+		var n = Math.round(Math.max(0.8, Math.min(1.8, next)) * 10) / 10;
+		try { localStorage.setItem(FONT_KEY, String(n)); } catch (e) { /* ignore */ }
+		document.documentElement.style.setProperty('--nvc-scale', String(n));
+		var label = document.querySelector('.nvc-clip-pct');
+		if (label) label.textContent = Math.round(n * 100) + '%';
+		if (!repaint) return;
+		function again(card) {
+			if (!card || !card.__info) return;
+			card.__chartReady = false;
+			card.__chartSig = '';
+			card.__levelReady = false;
+			card.__levelSig = '';
+			paintSchedule(card, card.__info);
+			if (!card.__info.isCanal) paintLevel(card, card.__info);
+		}
+		state.pinned.forEach(again);
+		again(state.card);
+	}
+
+	function ensureClip() {
+		if (document.getElementById('nvcClip')) return;
+		var el = document.createElement('div');
+		el.id = 'nvcClip';
+		el.className = 'nvc-clip';
+		el.innerHTML = '' +
+			'<div class="nvc-clip-size">' +
+			'<button type="button" data-d="-1" title="减小字号">A−</button>' +
+			'<span class="nvc-clip-pct">100%</span>' +
+			'<button type="button" data-d="1" title="增大字号">A+</button>' +
+			'</div>' +
+			'<button type="button" class="nvc-clip-btn" title="收纳当前卡片" aria-label="卡片夹">' +
+			'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+			'<path d="M9 7.5V16a3 3 0 0 0 6 0V6.5a2 2 0 0 0-4 0V15a1 1 0 0 0 2 0V8"/>' +
+			'</svg>' +
+			'<span class="nvc-clip-n" hidden>0</span>' +
+			'</button>';
+		document.body.appendChild(el);
+		applyFontScale(readFontScale(), false);
+		el.querySelector('.nvc-clip-size').addEventListener('click', function (ev) {
+			var btn = ev.target.closest('button');
+			if (!btn) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			applyFontScale(readFontScale() + Number(btn.getAttribute('data-d')) * 0.1, true);
+		});
+		el.querySelector('.nvc-clip-btn').addEventListener('click', function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (document.querySelector('.nv-node-card.is-stashed')) restoreCards();
+			else stashCards();
 		});
 	}
 
@@ -1441,12 +1707,15 @@
 
 	function onPointerLeave(ev) {
 		if (ev && ev.relatedTarget && state.card && state.card.contains(ev.relatedTarget)) return;
+		var clip = document.getElementById('nvcClip');
+		if (ev && ev.relatedTarget && clip && clip.contains(ev.relatedTarget)) return;
 		closeHover();
 	}
 
 	function boot() {
 		var canvas = document.getElementById('graph-canvas');
 		if (!canvas) return false;
+		ensureClip();
 		ensureCard();
 		if (!ensureOverlay()) return false;
 		resizeOverlay();
