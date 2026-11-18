@@ -658,7 +658,7 @@
 				Object.keys(shpSrc).forEach(function (name) {
 					var node = byName[name];
 					var tgt = shpSrc[name];
-					if (!node || !tgt || isCanalNode(node)) return;
+					if (!node || !tgt || isCanalNode(node) || !layerShowsNode(node.id)) return;
 					var p = posOf(node.id);
 					if (!p) return;
 					links.push({ kind: 'shp', x0: p.x, y0: p.y, x1: tgt.x, y1: tgt.y });
@@ -674,11 +674,12 @@
 				var tNode = byName[String(props.target || '').trim()];
 				var p = posOf(id);
 				if (!p) return;
-				if (sNode) {
+				if (!layerShowsNode(id)) return;
+				if (sNode && layerShowsNode(sNode.id)) {
 					var sp = posOf(sNode.id);
 					if (sp) links.push({ kind: 'canal', x0: p.x, y0: p.y, x1: sp.x, y1: sp.y });
 				}
-				if (tNode) {
+				if (tNode && layerShowsNode(tNode.id)) {
 					var tp = posOf(tNode.id);
 					if (tp) links.push({ kind: 'canal', x0: p.x, y0: p.y, x1: tp.x, y1: tp.y });
 				}
@@ -696,6 +697,7 @@
 				var a = posOf(attractId);
 				var s = posOf(stubId);
 				if (!a || !s) return;
+				if (!layerShowsNode(stubId) || !layerShowsNode(attractId)) return;
 				links.push({ kind: 'stub', x0: s.x, y0: s.y, x1: a.x, y1: a.y });
 			});
 		}
@@ -1953,6 +1955,7 @@
 		if (showShpLayer) {
 			var drawn = 0;
 			mappedShp.forEach(function (p) {
+				if (p.name && !layerShowsNode(p.name)) return;
 				var scr = worldToCss(p.x, p.y);
 				if (!scr || !isFinite(scr[0]) || !isFinite(scr[1])) return;
 				var x = scr[0], y = scr[1];
@@ -2080,8 +2083,19 @@
 		}
 	}
 
+	function layerShowsNode(nameOrId) {
+		var api = window.OcisMinSupply;
+		if (!api || typeof api.nodeVisible !== 'function') return true;
+		return api.nodeVisible(nameOrId);
+	}
+
 	function loopPaint() {
 		paintOverlay();
+		if (!overlayWanted()) {
+			raf = 0;
+			if (overlay) overlay.style.display = 'none';
+			return;
+		}
 		raf = requestAnimationFrame(loopPaint);
 	}
 
@@ -2522,10 +2536,18 @@
 			setAttractVisible(!!on);
 		},
 		ensureShpData: ensureShpData,
+		flags: function () {
+			return {
+				shp: showShpLayer,
+				attract: showAttractLayer,
+				center: showScaleCenter
+			};
+		},
 		setShowScaleCenter: function (on) {
 			showScaleCenter = !!on;
 			persistFlags();
-			if (showScaleCenter) startPaintLoop();
+			syncToggleUi();
+			if (showScaleCenter || overlayWanted()) startPaintLoop();
 		}
 	};
 })();

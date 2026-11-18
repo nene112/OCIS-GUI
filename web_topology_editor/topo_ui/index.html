@@ -235,7 +235,7 @@
   /* ---------- node hover card (节点悬停数据卡) ---------- */
   .nv-node-card{
     position:fixed;left:-9999px;top:0;width:276px;padding:12px 13px 10px;
-    border-radius:14px;z-index:60;pointer-events:none;color:var(--text);
+    border-radius:14px;z-index:12000;pointer-events:none;color:var(--text);
     font-family:"Source Sans 3",Source Sans Pro,"Microsoft YaHei",sans-serif;
     background:linear-gradient(152deg,rgba(255,255,255,.97),rgba(245,245,250,.96));
     border:1px solid var(--border);
@@ -245,7 +245,34 @@
     opacity:0;transform:translate3d(0,7px,0) scale(.965);transform-origin:8% 50%;
     transition:opacity .16s ease,transform .26s cubic-bezier(.22,1,.36,1);
   }
-  .nv-node-card.is-open{opacity:1;transform:translate3d(0,0,0) scale(1)}
+  .nv-node-card.is-open{opacity:1;transform:translate3d(0,0,0) scale(1);pointer-events:auto}
+  .nv-node-card.has-chart{width:368px}
+  .nv-node-card.is-pinned{z-index:12020}
+  .nvc-metrics{display:flex;gap:10px;align-items:flex-start}
+  .nvc-metrics .nvc-row{flex:1 1 0;min-width:0}
+  .nv-node-card.is-canal .nvc-metrics{display:none}
+  .nv-node-card .nvc-fold{margin-top:8px}
+  .nv-node-card .nvc-fold-h{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    width:100%;padding:2px 0;border:0;background:transparent;cursor:pointer;
+    color:var(--text);font:600 12px/1.3 "Source Sans 3","Microsoft YaHei",sans-serif;
+  }
+  .nv-node-card .nvc-fold-h span::before{content:"▾";margin-right:6px;color:var(--text-muted);font-weight:500}
+  .nv-node-card .nvc-fold.is-collapsed .nvc-fold-h span::before{content:"▸"}
+  .nv-node-card .nvc-fold-unit{font-style:normal;font-weight:500;font-size:10px;color:var(--text-muted)}
+  .nv-node-card .nvc-fold.is-collapsed .nvc-chart{display:none}
+  .nv-node-card.is-canal .nvc-fold-level{display:none}
+  .nv-node-card .nvc-head{cursor:grab;touch-action:none}
+  .nv-node-card .nvc-x{
+    flex:none;width:18px;height:18px;margin-left:2px;padding:0;border:0;border-radius:99px;
+    background:transparent;color:var(--text-muted);font-size:14px;line-height:16px;cursor:pointer;
+  }
+  .nv-node-card .nvc-x:hover{background:rgba(0,0,0,.06);color:var(--text)}
+  .nv-node-card .nvc-ends{
+    margin-top:8px;font-size:11px;line-height:1.35;color:var(--text-muted);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .nv-node-card .nvc-chart{height:156px;margin-top:2px}
   body.dark .nv-node-card{
     background:linear-gradient(152deg,rgba(45,46,60,.95),rgba(23,24,32,.97));
     border-color:rgba(255,255,255,.10);
@@ -374,13 +401,9 @@
   }
   .ocis-min-supply-chip.is-bad{border-color:rgba(220,38,38,.45)}
   .ocis-layer-dock{position:relative}
-  .ocis-layer-btn{
-    border:1px solid var(--border,rgba(0,0,0,.12));border-radius:999px;cursor:pointer;
-    padding:6px 12px;font:12px/1.3 "Source Sans 3","Microsoft YaHei",sans-serif;font-weight:650;
-    color:var(--text,#1c1d27);background:rgba(255,255,255,.92);
-    box-shadow:0 10px 28px -16px rgba(16,18,28,.55);
+  button.ocis-layer-btn.ocis-min-supply-chip{
+    padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer;
   }
-  body.dark .ocis-layer-btn{color:#e8e8ef;background:rgba(28,29,38,.92);border-color:rgba(255,255,255,.12)}
   .ocis-layer-menu{
     margin-top:6px;min-width:220px;padding:8px 10px;border-radius:12px;
     background:rgba(255,255,255,.96);border:1px solid var(--border,rgba(0,0,0,.12));
@@ -394,225 +417,13 @@
     background:#5b4db8;color:#fff;font:inherit;
   }
 
-  /* ---------- 调度计算 (opt-milp) ---------- */
-  .ocis-opt-trigger i{font-size:12px;opacity:.85}
-  .ocis-opt-mask{
-    position:fixed;inset:0;z-index:80;display:none;
-    background:rgba(14,16,24,.42);
-    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
-  }
-  .ocis-opt-mask.is-open{display:block}
-  .ocis-opt-mask.is-preview{z-index:90;background:rgba(10,12,20,.52)}
-  .ocis-opt-panel{
-    position:absolute;left:50%;top:56px;transform:translateX(-50%);
-    width:min(700px,calc(100vw - 28px));max-height:calc(100vh - 116px);
-    display:flex;flex-direction:column;overflow:hidden;
-    border-radius:16px;color:var(--text);
-    font-family:"Source Sans 3",Source Sans Pro,"Microsoft YaHei",sans-serif;
-    background:linear-gradient(152deg,rgba(255,255,255,.975),rgba(246,246,250,.965));
-    border:1px solid var(--border);
-    box-shadow:0 28px 64px -24px rgba(16,18,28,.5),0 2px 10px rgba(16,18,28,.08),inset 0 1px 0 rgba(255,255,255,.9);
-    -webkit-backdrop-filter:blur(18px) saturate(150%);backdrop-filter:blur(18px) saturate(150%);
-    animation:ocisOptIn .22s cubic-bezier(.22,1,.36,1);
-  }
-  body.dark .ocis-opt-panel{
-    background:linear-gradient(152deg,rgba(45,46,60,.97),rgba(22,23,31,.98));
-    border-color:rgba(255,255,255,.10);
-    box-shadow:0 32px 72px -26px rgba(0,0,0,.9),0 2px 10px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06);
-  }
-  @keyframes ocisOptIn{from{opacity:0;transform:translateX(-50%) translateY(9px) scale(.984)}to{opacity:1;transform:translateX(-50%)}}
-  .ocis-opt-panel.is-preview{width:min(1080px,calc(100vw - 28px));top:44px;max-height:calc(100vh - 88px)}
-  .ocis-opt-top{
-    position:absolute;left:0;top:0;height:2px;width:100%;border-radius:16px 16px 0 0;
-    background:linear-gradient(90deg,var(--accent,#6850d8),rgba(56,189,248,.75) 45%,transparent);
-  }
-  .ocis-opt-head{
-    display:flex;align-items:center;gap:9px;
-    padding:13px 15px 11px;flex:none;
-  }
-  .ocis-opt-dot{
-    width:7px;height:7px;border-radius:50%;flex:none;background:var(--accent,#6850d8);
-    box-shadow:0 0 9px rgba(104,80,216,.75);
-  }
-  .ocis-opt-heading{min-width:0;flex:1 1 auto}
-  .ocis-opt-title{font-size:13.5px;font-weight:650;letter-spacing:-.01em;line-height:1.25}
-  .ocis-opt-meta{
-    margin-top:2px;font-size:9.5px;color:var(--text-muted);letter-spacing:.01em;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  }
-  .ocis-opt-tabs{display:flex;gap:2px;flex:none;padding:2px;border-radius:9px;background:var(--border-subtle,rgba(0,0,0,.05))}
-  body.dark .ocis-opt-tabs{background:rgba(255,255,255,.06)}
-  .ocis-opt-tabs button{
-    border:none;background:transparent;cursor:pointer;border-radius:7px;
-    padding:4px 10px;font-size:11px;font-weight:600;color:var(--text-dim);
-    font-family:inherit;
-  }
-  .ocis-opt-tabs button.is-active{background:var(--bg-elevated,#fff);color:var(--text);box-shadow:0 1px 3px rgba(16,18,28,.12)}
-  body.dark .ocis-opt-tabs button.is-active{background:rgba(255,255,255,.14);box-shadow:none}
-  .ocis-opt-x{
-    flex:none;width:24px;height:24px;border-radius:7px;border:none;cursor:pointer;
-    background:transparent;color:var(--text-muted);font-size:12px;line-height:1;
-  }
-  .ocis-opt-x:hover{background:var(--accent-soft,rgba(104,80,216,.1));color:var(--accent)}
-  .ocis-opt-body{padding:0 15px 13px;overflow:auto;flex:1 1 auto}
-  .ocis-opt-body.is-preview{padding-top:0}
-  .ocis-opt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
-  .ocis-opt-grid.is-3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px}
-  .ocis-opt-water{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin:8px 0}
-  .ocis-opt-water>span{font-size:9.5px;letter-spacing:.06em;color:var(--text-muted)}
-  .ocis-opt-size{margin-top:8px;font-size:11px;color:var(--text-muted);font-variant-numeric:tabular-nums}
-  .ocis-opt-field{display:flex;flex-direction:column;gap:3px;min-width:0}
-  .ocis-opt-field.is-wide{grid-column:1 / -1}
-  .ocis-opt-field>span{font-size:9.5px;letter-spacing:.06em;color:var(--text-muted)}
-  .ocis-opt-field input,.ocis-opt-field select,#ocisOptParamsFilter{
-    height:28px;padding:0 7px;border-radius:7px;min-width:0;
-    border:1px solid var(--border);background:var(--bg-surface,#fff);color:var(--text);
-    font-family:"Source Sans 3","Microsoft YaHei",sans-serif;font-size:12px;
-    font-variant-numeric:tabular-nums;
-  }
-  body.dark .ocis-opt-field input,body.dark .ocis-opt-field select,body.dark #ocisOptParamsFilter{
-    background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12);
-  }
-  .ocis-opt-field input:focus,.ocis-opt-field select:focus,#ocisOptParamsFilter:focus{
-    outline:none;border-color:var(--accent,#6850d8);box-shadow:0 0 0 3px rgba(104,80,216,.14);
-  }
-  .ocis-opt-actions{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}
-  .ocis-opt-hint{font-size:9.5px;line-height:1.45;color:var(--text-muted);letter-spacing:.01em}
-  .ocis-opt-hint.is-override{color:#b45309}
-  body.dark .ocis-opt-hint.is-override{color:#fbbf24}
-  .ocis-opt-hint.is-empty{font-style:italic;opacity:.75}
-  .ocis-opt-btn{
-    height:26px;padding:0 10px;border-radius:7px;cursor:pointer;flex:none;
-    border:1px solid var(--border);background:var(--bg-elevated,#fff);color:var(--text);
-    font-family:"Source Sans 3","Microsoft YaHei",sans-serif;font-size:11px;font-weight:600;
-    transition:background .14s ease,border-color .14s ease,color .14s ease;
-  }
-  body.dark .ocis-opt-btn{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.13)}
-  .ocis-opt-btn:hover:not(:disabled){border-color:var(--accent,#6850d8);color:var(--accent)}
-  .ocis-opt-btn:disabled{opacity:.45;cursor:not-allowed}
-  .ocis-opt-btn.is-primary{
-    border-color:transparent;color:#fff;
-    background:linear-gradient(135deg,var(--accent,#6850d8),#4f8ef7);
-    box-shadow:0 3px 10px -3px rgba(104,80,216,.65);
-  }
-  .ocis-opt-btn.is-primary:hover:not(:disabled){color:#fff;filter:brightness(1.06)}
-  .ocis-opt-btn.is-mini{height:22px;padding:0 8px;font-size:10px;font-weight:500}
-  .ocis-opt-result{
-    margin-top:11px;padding-top:10px;border-top:1px dashed var(--border-subtle,rgba(0,0,0,.08));
-  }
-  body.dark .ocis-opt-result{border-top-color:rgba(255,255,255,.09)}
-  .ocis-opt-result-head{display:flex;align-items:center;gap:8px;margin-bottom:7px}
-  .ocis-opt-optimal{
-    font-size:10px;font-weight:700;letter-spacing:.05em;padding:2px 8px;border-radius:99px;
-    background:rgba(34,197,94,.14);color:#15803d;
-  }
-  body.dark .ocis-opt-optimal{background:rgba(34,197,94,.18);color:#4ade80}
-  .ocis-opt-optimal.is-not-optimal{background:rgba(245,158,11,.16);color:#b45309}
-  .ocis-opt-btn.is-supply-on{
-    background:rgba(34,197,94,.14);color:#15803d;border-color:rgba(21,128,61,.45);font-weight:700;
-  }
-  body.dark .ocis-opt-btn.is-supply-on{background:rgba(34,197,94,.18);color:#4ade80;border-color:rgba(74,222,128,.45)}
-  body.dark .ocis-opt-optimal.is-not-optimal{background:rgba(245,158,11,.2);color:#fbbf24}
-  .ocis-opt-result-row{display:flex;gap:8px;align-items:center}
-  .ocis-opt-result-row select{
-    flex:1 1 auto;min-width:0;height:28px;padding:0 7px;border-radius:7px;
-    border:1px solid var(--border);background:var(--bg-surface,#fff);color:var(--text);
-    font-family:"Source Sans 3","Microsoft YaHei",sans-serif;font-size:11.5px;
-  }
-  body.dark .ocis-opt-result-row select{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12)}
-  .ocis-opt-foot{
-    display:flex;align-items:center;gap:10px;flex:none;
-    padding:9px 15px 11px;border-top:1px solid var(--border-subtle,rgba(0,0,0,.07));
-  }
-  body.dark .ocis-opt-foot{border-top-color:rgba(255,255,255,.08)}
-  .ocis-opt-status{
-    font-size:10px;letter-spacing:.01em;color:var(--text-muted);
-    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  }
-  .ocis-opt-status.is-live{color:#0284c7}
-  body.dark .ocis-opt-status.is-live{color:#38bdf8}
-  .ocis-opt-status.is-done{color:#15803d}
-  body.dark .ocis-opt-status.is-done{color:#4ade80}
-  .ocis-opt-status.is-error{color:#dc2626}
-  body.dark .ocis-opt-status.is-error{color:#f87171}
-  .ocis-opt-status.is-flat{white-space:normal;margin-top:8px}
-  .ocis-opt-grow{flex:1 1 auto}
-  .ocis-opt-mask.is-busy .ocis-opt-dot{animation:nvcPulse 1.4s ease-out infinite}
-  /* params pane */
-  .ocis-opt-subtabs{display:flex;align-items:center;gap:6px;margin-bottom:10px;flex-wrap:wrap}
-  .ocis-opt-subtabs [data-ptab]{
-    border:none;background:transparent;cursor:pointer;border-radius:7px;
-    padding:4px 9px;font-family:inherit;font-size:11px;font-weight:600;color:var(--text-dim);
-  }
-  .ocis-opt-subtabs [data-ptab].is-active{background:var(--accent-soft,rgba(104,80,216,.12));color:var(--accent)}
-  .ocis-opt-subtabs #ocisOptParamsReload{margin-left:auto}
-  .ocis-opt-formgroup{margin-bottom:11px}
-  .ocis-opt-group-title{
-    font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;
-    color:var(--text-muted);margin-bottom:6px;
-  }
-  .ocis-opt-formgroup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
-  .ocis-opt-formgroup .ocis-opt-group-title{grid-column:1 / -1;margin-bottom:0}
-  .ocis-opt-params-pane{max-height:min(56vh,520px);overflow:auto}
-  #ocisOptParamsFilter{width:100%;margin-bottom:8px}
-  .ocis-opt-gate-wrap{overflow:auto;max-height:min(46vh,440px);border-radius:9px}
-  .ocis-opt-table{width:100%;border-collapse:separate;border-spacing:0;font-size:11px}
-  .ocis-opt-table th{
-    position:sticky;top:0;z-index:1;text-align:left;font-weight:600;font-size:9.5px;
-    letter-spacing:.05em;color:var(--text-muted);padding:5px 6px;
-    background:var(--bg-elevated,#fff);border-bottom:1px solid var(--border-subtle,rgba(0,0,0,.08));
-  }
-  body.dark .ocis-opt-table th{background:#22232e;border-bottom-color:rgba(255,255,255,.1)}
-  .ocis-opt-table td{padding:3px 4px;border-bottom:1px solid var(--border-subtle,rgba(0,0,0,.05))}
-  body.dark .ocis-opt-table td{border-bottom-color:rgba(255,255,255,.06)}
-  .ocis-opt-table .ocis-opt-gate-name{
-    white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis;padding-left:7px;
-  }
-  .ocis-opt-table input,.ocis-opt-table select{height:24px;width:100%;min-width:56px;font-size:11px}
-  .ocis-opt-relax{padding-bottom:6px}
-  /* preview —— 与 3D「调度方案预览」共用 nvScheduleHeatmap.js + .schedule-heatmap 主题 */
-  .ocis-opt-heat-wrap{
-    --hm-bg:#1e1e1e;--hm-fg:#edf1f7;--hm-muted:#aab4c4;--hm-border:#3c3c3c;--hm-series:#3d8bfd;
-    max-height:calc(100vh - 250px);overflow:auto;
-    padding:10px 13px 8px;border-radius:12px;
-    background:#252526;border:1px solid rgba(255,255,255,.08);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
-    color:var(--hm-fg);font-size:13px;
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-meta{
-    color:var(--hm-muted);display:flex;gap:12px;flex-wrap:wrap;
-    margin-bottom:6px;font-size:12px;
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-selection{
-    min-height:22px;margin:4px 0 8px;color:var(--hm-fg);font-size:12px;
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-chart{width:100%;max-height:min(68vh,640px);overflow:auto}
-  .ocis-opt-heat-wrap .schedule-heatmap-chart svg{display:block;width:100%;height:auto}
-  .ocis-opt-heat-wrap .schedule-heatmap-chart svg text{fill:var(--hm-fg);font-size:11px}
-  .ocis-opt-heat-wrap .schedule-heatmap-chart svg .muted{fill:var(--hm-muted)}
-  .ocis-opt-heat-wrap .schedule-heatmap-chart .frame,
-  .ocis-opt-heat-wrap .schedule-heatmap-chart .divider{
-    stroke:var(--hm-border);fill:none;shape-rendering:crispEdges;
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-chart .divider{stroke-width:1.5}
-  .ocis-opt-heat-wrap .schedule-heatmap-chart .cell{cursor:crosshair}
-  .ocis-opt-heat-wrap .schedule-heatmap-legend{
-    display:flex;align-items:center;justify-content:flex-end;gap:7px;
-    color:var(--hm-muted);font-size:12px;margin-top:6px;
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-gradient{
-    width:120px;height:10px;border-radius:4px;border:1px solid var(--hm-border);
-    background:linear-gradient(90deg,var(--hm-bg),var(--hm-series));
-  }
-  .ocis-opt-heat-wrap .schedule-heatmap-tip{
-    position:fixed;display:none;pointer-events:none;z-index:2000;white-space:nowrap;
-    background:#f2f4f7;color:#111827;padding:6px 8px;border-radius:5px;font-size:12px;
-    box-shadow:0 6px 18px rgba(0,0,0,.35);
-  }
-  .ocis-opt-info-wrap{max-height:calc(100vh - 250px);overflow:auto}
+  /* 调度计算直接打开三维「优化调度」。对话框要盖过工具栏。 */
+  .ui-dialog{z-index:13000 !important}
+  #optMilpTopoBtn{display:none !important}
   </style>
 </head>
 <body>
+  <!--OPT_MILP_DIALOGS-->
   <div id="app">
     <!-- TOOLBAR -->
     <div class="toolbar" :class="{ light: !darkMode }">
@@ -668,9 +479,6 @@
       </details>
       <button type="button" class="btn" id="ocisAttractLayerBtn" title="虚线显示吸引关系；力由「空间分布」施加，旁边「力度」可调">
         <i class="ph-line-segment-bold"></i> 吸引
-      </button>
-      <button type="button" class="btn" id="ocisShpLayerBtn" title="显示/隐藏 SHP 映射位置图层">
-        <i class="ph-map-trifold-bold"></i> SHP
       </button>
       <button class="btn" @click="resetGraph"><i class="ph-arrow-counter-clockwise-bold"></i> reset</button>
       <button type="button" class="btn" id="ocisExportPng" title="按当前所见布局/风格导出 PNG（含文字），可选分辨率">
@@ -2454,12 +2262,19 @@
   <script src="/canvas2d-fallback.js"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=37"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=38"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
-  <script src="/topo_ui/graph-node-hovercard.js?v=3"></script>
+  <script src="/topo_ui/graph-node-hovercard.js?v=8"></script>
+  <link rel="stylesheet" href="/js/jquery-ui.min.css">
+  <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261118topo1">
+  <script src="/js/jquery-3.4.1.min.js"></script>
+  <script src="/js/jquery-ui.min.js"></script>
+  <script src="/js/echarts.min.js"></script>
+  <script src="/js/nvChartTheme.js?v=20260923a"></script>
   <script src="/js/nvScheduleHeatmap.js?v=20261118year1"></script>
-  <script src="/topo_ui/graph-min-supply.js?v=8"></script>
-  <script src="/topo_ui/graph-opt-schedule.js?v=16"></script>
+  <script src="/js/nvOptMilp.js?v=20261118year2"></script>
+  <script src="/topo_ui/graph-min-supply.js?v=11"></script>
+  <script src="/topo_ui/graph-opt-schedule.js?v=17"></script>
 
 </body>
 </html>

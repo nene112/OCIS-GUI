@@ -157,6 +157,8 @@
 				node.properties.title = rec.title;
 				delete node.properties.__ocisSupplyName;
 			}
+			if (graph.sizes && rec.size != null) graph.sizes[i] = rec.size;
+			if (node && rec.nodeSize != null) node.size = rec.nodeSize;
 		});
 		Object.keys(snap.edges).forEach(function (id) {
 			var rec = snap.edges[id];
@@ -191,6 +193,11 @@
 			graph.colors[i * 4 + 1] = color[1];
 			graph.colors[i * 4 + 2] = color[2];
 			graph.colors[i * 4 + 3] = color[3];
+			var shown = !!(state.keep[id] || state.showOutside);
+			var rec = snap.nodes[id];
+			if (graph.sizes && rec && rec.size != null) graph.sizes[i] = shown ? rec.size : 0;
+			var node = graph.getNode(i);
+			if (node && rec && rec.nodeSize != null) node.size = shown ? rec.nodeSize : 0;
 		});
 		if (graph.edgeIndices && graph.edgeColors) {
 			Object.keys(snap.edges).forEach(function (id) {
@@ -243,7 +250,9 @@
 					graph.colors[id * 4 + 3]
 				],
 				name: props.name,
-				title: props.title
+				title: props.title,
+				size: graph.sizes ? graph.sizes[id] : node.size,
+				nodeSize: node.size
 			};
 			var on = nodeKept(node, selected);
 			keep[id] = on;
@@ -322,7 +331,10 @@
 	}
 
 	function loop() {
-		if (!state.active) return;
+		if (!state.active || !state.showOutside) {
+			state.raf = 0;
+			return;
+		}
 		drawLabels();
 		state.raf = requestAnimationFrame(loop);
 	}
@@ -339,6 +351,7 @@
 		hideChip();
 		syncButton(false);
 		syncLayerChecks();
+		notifyVisibility();
 	}
 
 	function clickSettings(id) {
@@ -354,10 +367,17 @@
 	function syncLayerChecks() {
 		var menu = document.getElementById('ocisLayerMenu');
 		if (!menu) return;
+		var flags = (window.__ocisSpatial && window.__ocisSpatial.flags)
+			? window.__ocisSpatial.flags()
+			: {
+				shp: settingsOn('ocisToggleShpLayer'),
+				attract: settingsOn('ocisToggleAttractLayer'),
+				center: settingsOn('ocisToggleScaleCenter')
+			};
 		var map = {
-			shp: settingsOn('ocisToggleShpLayer'),
-			attract: settingsOn('ocisToggleAttractLayer'),
-			center: settingsOn('ocisToggleScaleCenter'),
+			shp: !!flags.shp,
+			attract: !!flags.attract,
+			center: !!flags.center,
 			minSupply: state.active,
 			outside: state.showOutside
 		};
@@ -367,11 +387,39 @@
 		});
 	}
 
+	function nodeVisible(ref) {
+		if (!state.active || state.showOutside || !state.keep) return true;
+		if (ref !== null && ref !== undefined && state.keep[ref] === false) return false;
+		if (ref !== null && ref !== undefined && state.keep[ref] === true) return true;
+		var name = String(ref || '');
+		for (var i = 0; i < state.labels.length; i++) {
+			if (state.labels[i].name === name) return false;
+		}
+		return true;
+	}
+
+	function notifyVisibility() {
+		try {
+			window.dispatchEvent(new CustomEvent('ocis-node-visibility'));
+			document.dispatchEvent(new CustomEvent('ocis-node-visibility'));
+		} catch (e) { /* ignore */ }
+	}
+
 	function setShowOutside(on) {
 		state.showOutside = !!on;
 		try { localStorage.setItem(OUTSIDE_KEY, state.showOutside ? '1' : '0'); } catch (e) { /* ignore */ }
-		if (state.active) paint();
+		if (state.active) {
+			paint();
+			if (state.showOutside) {
+				if (!state.raf) state.raf = requestAnimationFrame(loop);
+			} else if (state.raf) {
+				cancelAnimationFrame(state.raf);
+				state.raf = 0;
+				drawLabels();
+			}
+		}
 		syncLayerChecks();
+		notifyVisibility();
 	}
 
 	function ensureLayer() {
@@ -380,9 +428,9 @@
 		dock.id = 'ocisLayerDock';
 		dock.className = 'ocis-layer-dock';
 		dock.innerHTML = '' +
-			'<button type="button" class="ocis-layer-btn" id="ocisLayerToggle">图层</button>' +
+			'<button type="button" class="ocis-min-supply-chip ocis-layer-btn" id="ocisLayerToggle" title="图层管理">图层</button>' +
 			'<div class="ocis-layer-menu" id="ocisLayerMenu" hidden>' +
-			'<label><input type="checkbox" data-layer="shp"> 显示 SHP 图层</label>' +
+			'<label><input type="checkbox" data-layer="shp"> SHP</label>' +
 			'<label><input type="checkbox" data-layer="attract"> 显示吸引虚线</label>' +
 			'<label><input type="checkbox" data-layer="center"> 显示缩放中心</label>' +
 			'<button type="button" data-layer="resetCenter">重置缩放中心</button>' +
@@ -400,7 +448,11 @@
 			var box = ev.target;
 			if (!box || !box.getAttribute) return;
 			var key = box.getAttribute('data-layer');
-			if (key === 'shp') clickSettings('ocisToggleShpLayer');
+			var spatial = window.__ocisSpatial;
+			if (key === 'shp' && spatial && spatial.setShowShpLayer) spatial.setShowShpLayer(!!box.checked);
+			else if (key === 'attract' && spatial && spatial.setShowAttractLayer) spatial.setShowAttractLayer(!!box.checked);
+			else if (key === 'center' && spatial && spatial.setShowScaleCenter) spatial.setShowScaleCenter(!!box.checked);
+			else if (key === 'shp') clickSettings('ocisToggleShpLayer');
 			else if (key === 'attract') clickSettings('ocisToggleAttractLayer');
 			else if (key === 'center') clickSettings('ocisToggleScaleCenter');
 			else if (key === 'minSupply') {
@@ -410,7 +462,14 @@
 			} else if (key === 'outside') setShowOutside(!!box.checked);
 		});
 		dock.querySelector('[data-layer="resetCenter"]').addEventListener('click', function () {
-			clickSettings('ocisResetScaleCenter');
+			var spatial = window.__ocisSpatial;
+			if (spatial && typeof spatial.resetScaleCenter === 'function') {
+				spatial.resetScaleCenter();
+				if (spatial.flags && !spatial.flags().center && spatial.setShowScaleCenter) {
+					spatial.setShowScaleCenter(true);
+				}
+				syncLayerChecks();
+			} else clickSettings('ocisResetScaleCenter');
 		});
 		document.addEventListener('click', function (ev) {
 			var menu = document.getElementById('ocisLayerMenu');
@@ -454,6 +513,7 @@
 			state.timer = setInterval(paint, 800);
 			if (state.raf) cancelAnimationFrame(state.raf);
 			state.raf = requestAnimationFrame(loop);
+			notifyVisibility();
 			return body;
 		});
 	}
@@ -492,6 +552,7 @@
 		clear: clear,
 		toggle: toggle,
 		active: function () { return state.active; },
+		nodeVisible: nodeVisible,
 		setShowOutside: setShowOutside,
 		selection: function () {
 			if (!state.active || !state.selection) return null;

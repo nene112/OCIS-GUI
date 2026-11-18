@@ -1,9 +1,8 @@
 /**
  * Node hover card (拓扑图节点悬停卡片).
  *
- * On hover a node morphs into a slightly larger rounded square (canvas overlay,
- * animated with an ease-out-back grow + ripple), then a glass telemetry card
- * slides in with three design-focused metric rows:
+ * On hover a glass telemetry card slides in beside the node. The rounded-square
+ * morph and ripple are off for now. Three metric rows:
  *
  *   1. 流量 / 设计流量      Q (m³/s) vs edges.csv maxFlow → 百分比
  *   2. 已灌溉 / 需水量      delivered m³ vs demand → 百分比
@@ -20,6 +19,8 @@
 	'use strict';
 
 	var OVERLAY_ID = 'nv-node-hover-overlay';
+	/** 圆点放大、回弹成方块、向外涟漪先关掉。 */
+	var SHOW_NODE_MORPH = false;
 	var CARD_W = 276;
 	var MORPH_MS = 260;
 	var RIPPLE_MS = 520;
@@ -27,7 +28,7 @@
 	var CONTENT_REFRESH_MS = 700;
 	var SNAPSHOT_TTL_MS = 15000;
 	var LIVE_TTL_MS = 12000;
-	var SKIP_KINDS = { '渠段': true };
+	var SKIP_KINDS = {};
 
 	var KIND_TEXT = {
 		'type-0': '水源',
@@ -60,7 +61,11 @@
 		overlay: null,
 		ctx: null,
 		lastPointer: null,
-		open: false
+		open: false,
+		pinned: [],
+		plan: null,
+		planKey: '',
+		planWait: null
 	};
 
 	/* ------------------------------------------------------------------ utils */
@@ -249,16 +254,24 @@
 		var node = graph.getNode(id);
 		if (!node) return null;
 		var props = node.properties || {};
-		var name = String(props.name || props.title || '').trim();
+		var rawName = String(props.name || '').replace(/\u200b/g, '').trim();
+		var savedName = String(props.__ocisSupplyName || '').trim();
+		var name = rawName || savedName || String(props.title || '').replace(/\u200b/g, '').trim();
 		if (!name) return null;
+		if (window.OcisMinSupply && typeof window.OcisMinSupply.nodeVisible === 'function' &&
+			!window.OcisMinSupply.nodeVisible(id)) return null;
 		var kind = String(props.kind || '').trim();
-		if (SKIP_KINDS[kind] || /^渠段/.test(name)) return null;
+		if (SKIP_KINDS[kind]) return null;
+		var isCanal = kind === '渠段' || /^渠段/.test(name);
 		return {
 			id: id,
 			name: name,
 			kind: kind,
 			tag: node.tag || '',
 			canal: String(props.canal || '').trim(),
+			isCanal: isCanal,
+			source: String(props.source || '').trim(),
+			target: String(props.target || '').trim(),
 			accent: rgbCss(node.r, node.g, node.b)
 		};
 	}
@@ -285,16 +298,29 @@
 		if (state.snapshotPending) return;
 		if (!force && state.snapshot && Date.now() - state.snapshotAt < SNAPSHOT_TTL_MS) return;
 		state.snapshotPending = true;
-		fetch('/api/node-kpi?case=' + encodeURIComponent(name) + '&_=' + Date.now(), { cache: 'no-store' })
-			.then(function (resp) {
-				if (!resp.ok) throw new Error('HTTP ' + resp.status);
-				return resp.json();
-			})
-			.then(function (data) {
-				state.snapshot = data || null;
-				state.snapshotAt = Date.now();
-			})
-			.catch(function () { /* keep previous snapshot */ })
+		cacheGet('kpi:' + name).then(function (row) {
+			if (row && row.data && Date.now() - Number(row.at || 0) < 180000) {
+				if (!state.snapshot || row.at >= state.snapshotAt) {
+					state.snapshot = row.data;
+					state.snapshotAt = Number(row.at || Date.now());
+					updateCardContent(true);
+				}
+				if (Date.now() - Number(row.at || 0) < SNAPSHOT_TTL_MS) {
+					state.snapshotPending = false;
+					return;
+				}
+			}
+			return fetch('/api/node-kpi?case=' + encodeURIComponent(name) + '&_=' + Date.now(), { cache: 'no-store' })
+				.then(function (resp) {
+					if (!resp.ok) throw new Error('HTTP ' + resp.status);
+					return resp.json();
+				})
+				.then(function (data) {
+					state.snapshot = data || null;
+					state.snapshotAt = Date.now();
+					cachePut('kpi:' + name, { at: state.snapshotAt, data: state.snapshot });
+				});
+		}).catch(function () { /* keep previous snapshot */ })
 			.then(function () {
 				state.snapshotPending = false;
 				updateCardContent(true);
@@ -381,8 +407,11 @@
 			'<span class="nvc-dot"></span>' +
 			'<span class="nvc-name"></span>' +
 			'<span class="nvc-chip"></span>' +
+			'<button type="button" class="nvc-x" title="关闭" hidden>×</button>' +
 			'</div>' +
 			'<div class="nvc-sep"></div>' +
+			'<div class="nvc-ends" hidden></div>' +
+			'<div class="nvc-metrics">' +
 			'<div class="nvc-row" data-k="flow" style="--d:40ms">' +
 			'<div class="nvc-line"><span class="nvc-k">流量 / 设计流量</span>' +
 			'<span class="nvc-v"><b class="nvc-pct">—</b><i class="nvc-unit">%</i></span></div>' +
@@ -395,15 +424,14 @@
 			'<div class="nvc-track"><i class="nvc-fill"></i></div>' +
 			'<div class="nvc-sub"></div>' +
 			'</div>' +
-			'<div class="nvc-row nvc-row-stage" data-k="stage" style="--d:140ms">' +
-			'<div class="nvc-line"><span class="nvc-k">闸前 / 闸后实测水位</span>' +
-			'<span class="nvc-delta"></span></div>' +
-			'<div class="nvc-stage">' +
-			'<div class="nvc-cell"><i>闸前</i><b>—</b><span>m</span></div>' +
-			'<span class="nvc-arrow"></span>' +
-			'<div class="nvc-cell"><i>闸后</i><b>—</b><span>m</span></div>' +
 			'</div>' +
-			'<div class="nvc-sub"></div>' +
+			'<div class="nvc-fold" data-fold="flow">' +
+			'<button type="button" class="nvc-fold-h" aria-expanded="true"><span>流量</span><i class="nvc-fold-unit">m³/s</i></button>' +
+			'<div class="nvc-chart nvc-chart-flow"></div>' +
+			'</div>' +
+			'<div class="nvc-fold nvc-fold-level" data-fold="level">' +
+			'<button type="button" class="nvc-fold-h" aria-expanded="true"><span>水位</span><i class="nvc-fold-unit">m</i></button>' +
+			'<div class="nvc-chart nvc-chart-level"></div>' +
 			'</div>' +
 			'<div class="nvc-foot"><span class="nvc-live"></span><span class="nvc-foot-text"></span></div>';
 		document.body.appendChild(el);
@@ -420,13 +448,14 @@
 			irrPct: el.querySelector('[data-k="irr"] .nvc-pct'),
 			irrFill: el.querySelector('[data-k="irr"] .nvc-fill'),
 			irrSub: el.querySelector('[data-k="irr"] .nvc-sub'),
-			up: el.querySelector('[data-k="stage"] .nvc-cell:nth-of-type(1) b'),
-			down: el.querySelector('[data-k="stage"] .nvc-cell:nth-of-type(2) b'),
-			delta: el.querySelector('[data-k="stage"] .nvc-delta'),
-			stageSub: el.querySelector('[data-k="stage"] .nvc-sub'),
 			foot: el.querySelector('.nvc-foot-text'),
-			liveDot: el.querySelector('.nvc-live')
+			liveDot: el.querySelector('.nvc-live'),
+			ends: el.querySelector('.nvc-ends'),
+			chart: el.querySelector('.nvc-chart'),
+			close: el.querySelector('.nvc-x')
 		};
+		bindCardDrag(el);
+		bindFolds(el);
 		return el;
 	}
 
@@ -479,6 +508,19 @@
 		var rows = state.cardRows;
 		var kindText = KIND_TEXT[info.tag] || info.kind || '节点';
 
+		state.card.classList.toggle('is-canal', !!info.isCanal);
+		state.card.classList.add('has-chart');
+		state.card.__nodeId = info.id;
+		state.card.__info = info;
+		if (rows.ends) {
+			if (info.isCanal && (info.source || info.target)) {
+				rows.ends.hidden = false;
+				rows.ends.textContent = (info.canal ? info.canal + ' · ' : '') + (info.source || '—') + ' → ' + (info.target || '—');
+			} else {
+				rows.ends.hidden = true;
+				rows.ends.textContent = '';
+			}
+		}
 		if (state.card.__nvcName !== info.name) {
 			state.card.__nvcName = info.name;
 			rows.name.textContent = info.name;
@@ -555,35 +597,6 @@
 			rows.irrSub.classList.toggle('nvc-sub-wrap', m.wScope === 'downstream');
 		}
 
-		// stage block
-		rows.up.textContent = fmtStage(m.stageUp);
-		rows.down.textContent = fmtStage(m.stageDown);
-		var delta = (m.stageUp != null && m.stageDown != null) ? (m.stageDown - m.stageUp) : null;
-		if (delta === null) {
-			rows.delta.textContent = '';
-			rows.delta.className = 'nvc-delta';
-		} else {
-			rows.delta.textContent = (delta >= 0 ? '+' : '') + delta.toFixed(2) + ' m';
-			rows.delta.className = 'nvc-delta ' + (delta >= 0 ? 'is-up' : 'is-down');
-		}
-		if (m.stageUp === null && m.stageDown === null) {
-			rows.stageSub.textContent = '无实测水位记录';
-			rows.stageSub.classList.add('is-empty');
-		} else {
-			rows.stageSub.classList.remove('is-empty');
-			var ds = [];
-			if (m.depthUp != null) ds.push('闸前水深 ' + fmtStage(m.depthUp) + ' m');
-			if (m.depthDown != null) ds.push('闸后水深 ' + fmtStage(m.depthDown) + ' m');
-			if (!ds.length) {
-				if (delta !== null) {
-					ds.push('闸前 − 闸后 ' + Math.abs(delta).toFixed(2) + ' m');
-				} else {
-					ds.push('缺' + (m.stageUp === null ? '闸前' : '闸后') + '实测水位');
-				}
-			}
-			rows.stageSub.textContent = ds.join(' · ');
-		}
-
 		// footer
 		var when = state.snapshot && state.snapshot.time ? String(state.snapshot.time) : '';
 		var bits = [];
@@ -592,6 +605,8 @@
 		if (info.canal) bits.push(info.canal);
 		rows.foot.textContent = bits.join(' · ');
 		rows.liveDot.classList.toggle('is-live', !!m.live);
+		paintSchedule(state.card, info);
+		if (!info.isCanal) paintLevel(state.card, info);
 	}
 
 	function applyBars(m, info) {
@@ -608,11 +623,552 @@
 		void info;
 	}
 
+	/* ------------------------------------------------------- schedule chart */
+
+	function caseName() {
+		try {
+			return new URLSearchParams(location.search).get('data') || '';
+		} catch (e) {
+			return '';
+		}
+	}
+
+	function selectedResultRel() {
+		var sel = document.getElementById('optMilpResultFile');
+		return sel ? String(sel.value || '').trim() : '';
+	}
+
+	function cacheDb() {
+		return new Promise(function (resolve, reject) {
+			if (!window.indexedDB) { reject(new Error('no idb')); return; }
+			var req = window.indexedDB.open('ocis-topo-cache', 1);
+			req.onupgradeneeded = function () {
+				var db = req.result;
+				if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+			};
+			req.onsuccess = function () { resolve(req.result); };
+			req.onerror = function () { reject(req.error); };
+		});
+	}
+
+	function cacheGet(key) {
+		return cacheDb().then(function (db) {
+			return new Promise(function (resolve) {
+				var tx = db.transaction('kv', 'readonly');
+				var q = tx.objectStore('kv').get(key);
+				q.onsuccess = function () { resolve(q.result || null); };
+				q.onerror = function () { resolve(null); };
+			});
+		}).catch(function () { return null; });
+	}
+
+	function cachePut(key, value) {
+		return cacheDb().then(function (db) {
+			return new Promise(function (resolve) {
+				var tx = db.transaction('kv', 'readwrite');
+				tx.objectStore('kv').put(value, key);
+				tx.oncomplete = function () { resolve(true); };
+				tx.onerror = function () { resolve(false); };
+			});
+		}).catch(function () { return false; });
+	}
+
+	function loadPlan() {
+		var name = caseName();
+		var rel = selectedResultRel();
+		var key = name + '|' + rel;
+		if (state.plan && state.planKey === key && rel) return Promise.resolve(state.plan);
+		if (state.planWait && state.planWait.key === key) return state.planWait.promise;
+		var promise = Promise.resolve().then(function () {
+			if (rel) return rel;
+			return fetch('/api/schedule-files?case=' + encodeURIComponent(name) + '&dir=result_opt', { cache: 'no-store' })
+				.then(function (r) { return r.json(); })
+				.then(function (body) {
+					var files = body && body.files ? body.files : [];
+					return files.length ? String(files[0].rel || '') : '';
+				});
+		}).then(function (file) {
+			if (!file) return null;
+			var fileKey = name + '|' + file;
+			if (state.plan && state.planKey === fileKey) return state.plan;
+			return cacheGet('plan:' + fileKey).then(function (cached) {
+				if (cached && cached.series) {
+					cached.__file = file;
+					state.plan = cached;
+					state.planKey = fileKey;
+					return cached;
+				}
+				return fetch('/api/schedule-plan?case=' + encodeURIComponent(name) + '&file=' + encodeURIComponent(file), { cache: 'no-store' })
+					.then(function (r) { return r.json(); })
+					.then(function (plan) {
+						if (!plan || !plan.series) return null;
+						plan.__file = file;
+						state.plan = plan;
+						state.planKey = fileKey;
+						cachePut('plan:' + fileKey, {
+							times: plan.times,
+							timeLabels: plan.timeLabels,
+							columns: plan.columns,
+							series: plan.series,
+							__file: file
+						});
+						return plan;
+					});
+			});
+		}).catch(function () { return null; });
+		state.planWait = { key: key, promise: promise };
+		return promise;
+	}
+
+	function columnSeries(plan, name) {
+		if (!plan || !plan.series || !name) return null;
+		var series = plan.series[name];
+		if (series) return series;
+		var cols = plan.columns || [];
+		for (var i = 0; i < cols.length; i++) {
+			if (String(cols[i]) === name) return plan.series[cols[i]] || null;
+		}
+		return null;
+	}
+
+	function lateralNames(sourceName, targetName) {
+		var g = gObj();
+		var graph = graphOf(g);
+		if (!graph || !sourceName) return [];
+		var src = null;
+		graph.activeNodeIds().forEach(function (id) {
+			if (src) return;
+			var n = graph.getNode(id);
+			var p = n && n.properties;
+			if (p && String(p.name || '') === sourceName) src = n;
+		});
+		if (!src) return [];
+		var names = [];
+		var seen = Object.create(null);
+		graph.activeEdgeIds().forEach(function (eid) {
+			var e = graph.getEdge(eid);
+			if (!e || String(e.tag || '') !== 'direct') return;
+			var other = null;
+			if (e.source === src.id) other = e.target;
+			else if (e.target === src.id) other = e.source;
+			if (other == null) return;
+			var n = graph.getNode(other);
+			var p = n && n.properties || {};
+			var nm = String(p.name || '').trim();
+			if (!nm || nm === targetName || seen[nm]) return;
+			if (p.kind === '渠段' || /^渠段/.test(nm)) return;
+			if (String(p.type || '') !== '2') return;
+			seen[nm] = true;
+			names.push(nm);
+		});
+		return names;
+	}
+
+	function addSeries(a, b) {
+		var n = Math.max(a ? a.length : 0, b ? b.length : 0);
+		var out = [];
+		for (var i = 0; i < n; i++) {
+			var x = a && isFinite(Number(a[i])) ? Number(a[i]) : 0;
+			var y = b && isFinite(Number(b[i])) ? Number(b[i]) : 0;
+			out.push(x + y);
+		}
+		return out;
+	}
+
+	function axisLabels(plan) {
+		var labels = plan.timeLabels || plan.labels || [];
+		if (labels.length) return labels.map(function (s) { return String(s).slice(0, 16); });
+		return (plan.times || []).map(function (t) { return String(Math.round(Number(t) / 3600)) + 'h'; });
+	}
+
+	function stepSeconds(plan) {
+		var times = plan.times || [];
+		var dt = [];
+		var i;
+		for (i = 0; i < times.length; i++) {
+			var a = Number(times[i]);
+			var b = Number(times[i + 1]);
+			var d = (isFinite(a) && isFinite(b)) ? (b - a) : NaN;
+			if (!(d > 0)) d = dt.length ? dt[dt.length - 1] : 86400;
+			dt.push(d);
+		}
+		return dt;
+	}
+
+	function chartText() {
+		return document.body.classList.contains('dark') ? '#d5d5e2' : '#3a3d4d';
+	}
+
+	function drawChart(card, option, slot) {
+		var dom = card.querySelector(slot || '.nvc-chart-flow');
+		if (!dom) return;
+		if (!window.echarts) {
+			dom.textContent = '图表组件未加载';
+			return;
+		}
+		var chart = window.echarts.getInstanceByDom(dom);
+		if (!chart) chart = window.echarts.init(dom);
+		chart.setOption(option, true);
+		if (slot === '.nvc-chart-level') card.__levelChart = chart;
+		else card.__chart = chart;
+	}
+
+	function emptyChart(card, text, slot) {
+		drawChart(card, {
+			title: { text: text, left: 'center', top: 'middle', textStyle: { fontSize: 12, fontWeight: 500, color: chartText() } }
+		}, slot);
+	}
+
+	function yAxis(unit) {
+		return {
+			type: 'value',
+			name: unit,
+			nameLocation: 'end',
+			nameGap: 8,
+			nameTextStyle: { fontSize: 10, color: chartText() },
+			axisLabel: { fontSize: 9, color: chartText() },
+			splitLine: { lineStyle: { opacity: 0.15 } }
+		};
+	}
+
+	function paintSchedule(card, info) {
+		if (!card || !info) return;
+		var sig = String(info.id) + '|' + selectedResultRel();
+		if (card.__chartSig === sig && card.__chartReady) return;
+		card.__chartSig = sig;
+		card.__chartReady = false;
+		var token = (card.__chartToken || 0) + 1;
+		card.__chartToken = token;
+		loadPlan().then(function (plan) {
+			if (card.__chartToken !== token) return;
+			card.__chartReady = true;
+			if (!plan) {
+				emptyChart(card, '暂无调度结果', '.nvc-chart-flow');
+				return;
+			}
+			var labels = axisLabels(plan);
+			if (info.isCanal) paintCanalChart(card, info, plan, labels);
+			else paintGateChart(card, info, plan, labels);
+			if (card.__chart) card.__chart.resize();
+			if (card === state.card && state.geom) placeCard(state.geom);
+		});
+	}
+
+	function paintGateChart(card, info, plan, labels) {
+		var q = columnSeries(plan, info.name);
+		if (!q) {
+			emptyChart(card, '结果里没有该闸门流量', '.nvc-chart-flow');
+			return;
+		}
+		drawChart(card, {
+			grid: { left: 46, right: 12, top: 22, bottom: 22 },
+			tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m³/s'; } },
+			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
+			yAxis: yAxis('m³/s'),
+			series: [{ name: '流量', type: 'line', showSymbol: false, data: q, lineStyle: { width: 1.6 } }]
+		}, '.nvc-chart-flow');
+	}
+
+	function readObsWindow() {
+		var startEl = document.getElementById('optMilpStartTime');
+		var hoursEl = document.getElementById('optMilpObsHours');
+		var hours = hoursEl ? Number(hoursEl.value) : 24;
+		if (!isFinite(hours) || hours <= 0) hours = 24;
+		if (hours > 24000) hours = 24000;
+		return {
+			start: startEl ? String(startEl.value || '').trim() : '',
+			hours: hours
+		};
+	}
+
+	function ensureObsWindow() {
+		var win = readObsWindow();
+		if (win.start) return Promise.resolve(win);
+		if (state.obsWindowWait) return state.obsWindowWait;
+		var name = caseName();
+		state.obsWindowWait = fetch('/api/opt-milp/algorithms?case=' + encodeURIComponent(name), { cache: 'no-store' })
+			.then(function (r) { return r.json(); })
+			.then(function (data) {
+				var start = data && data.time && data.time.start_time ? String(data.time.start_time) : '';
+				var el = document.getElementById('optMilpStartTime');
+				if (el && !String(el.value || '').trim() && start) el.value = start;
+				state.obsWindowWait = null;
+				return readObsWindow();
+			})
+			.catch(function () {
+				state.obsWindowWait = null;
+				return readObsWindow();
+			});
+		return state.obsWindowWait;
+	}
+
+	function parseLocalMs(text) {
+		var t = Date.parse(String(text || '').trim().replace(/-/g, '/'));
+		return isFinite(t) ? t : null;
+	}
+
+	function loadLevel(name) {
+		return ensureObsWindow().then(function (win) {
+			if (!win.start) return { missing: '未设置调度开始时间' };
+			var key = 'level:' + caseName() + '|' + name + '|' + win.start + '|' + win.hours;
+			return cacheGet(key).then(function (cached) {
+				if (cached && cached.series) return cached;
+				var q = '/api/obs/preview?case=' + encodeURIComponent(caseName()) +
+					'&start=' + encodeURIComponent(win.start) +
+					'&hours=' + encodeURIComponent(String(win.hours)) +
+					'&station=' + encodeURIComponent(name);
+				return fetch(q, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (body) {
+					if (!body || body.ok === false) return { missing: (body && body.error) || '实测水位获取失败', start: win.start, hours: win.hours };
+					var kept = (body.series || []).filter(function (s) {
+						return s && (s.metric === 'level_up' || s.metric === 'level_down' || s.metric === 'depth_m');
+					});
+					var labelCount = {};
+					kept.forEach(function (s) {
+						var lab = s.label || s.metric;
+						labelCount[lab] = (labelCount[lab] || 0) + 1;
+					});
+					var pack = {
+						start: body.start,
+						end: body.end,
+						hours: body.hours,
+						series: kept.map(function (s) {
+							var lab = s.label || s.metric;
+							return {
+								metric: s.metric,
+								label: labelCount[lab] > 1 && s.station ? (s.station + ' ' + lab) : lab,
+								points: s.points || []
+							};
+						})
+					};
+					cachePut(key, pack);
+					return pack;
+				});
+			});
+		}).catch(function () { return { missing: '实测水位获取失败' }; });
+	}
+
+	function paintLevel(card, info) {
+		if (!card || !info || info.isCanal) return;
+		var win = readObsWindow();
+		var sig = String(info.id) + '|' + win.start + '|' + win.hours;
+		if (card.__levelSig === sig && card.__levelReady) return;
+		card.__levelSig = sig;
+		card.__levelReady = false;
+		var token = (card.__levelToken || 0) + 1;
+		card.__levelToken = token;
+		loadLevel(info.name).then(function (pack) {
+			if (card.__levelToken !== token) return;
+			card.__levelReady = true;
+			var xMin = pack && parseLocalMs(pack.start);
+			var xMax = pack && parseLocalMs(pack.end);
+			var list = (pack && pack.series) || [];
+			if (!list.length) {
+				drawChart(card, {
+					title: {
+						text: (pack && pack.missing) || '该时段无实测水位',
+						left: 'center', top: 'middle',
+						textStyle: { fontSize: 12, fontWeight: 500, color: chartText() }
+					},
+					xAxis: { type: 'time', min: xMin || undefined, max: xMax || undefined, axisLabel: { show: false } },
+					yAxis: yAxis('m'),
+					series: []
+				}, '.nvc-chart-level');
+				return;
+			}
+			drawChart(card, {
+				legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: chartText() } },
+				grid: { left: 42, right: 12, top: 22, bottom: 22 },
+				tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m'; } },
+				xAxis: {
+					type: 'time',
+					min: xMin || undefined,
+					max: xMax || undefined,
+					axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true }
+				},
+				yAxis: yAxis('m'),
+				series: list.map(function (s) {
+					return {
+						name: s.label,
+						type: 'line',
+						showSymbol: false,
+						data: s.points,
+						lineStyle: { width: 1.5, type: s.metric === 'level_down' ? 'dashed' : 'solid' }
+					};
+				})
+			}, '.nvc-chart-level');
+			if (card.__levelChart) card.__levelChart.resize();
+			if (card === state.card && state.geom) placeCard(state.geom);
+		});
+	}
+
+	function paintCanalChart(card, info, plan, labels) {
+		var unit = card.querySelector('[data-fold="flow"] .nvc-fold-unit');
+		if (unit) unit.textContent = 'm³/s · m³';
+		var qin = columnSeries(plan, info.source);
+		var qDown = columnSeries(plan, info.target);
+		if (!qin && !qDown) {
+			emptyChart(card, '结果里没有该渠段上下游流量', '.nvc-chart-flow');
+			return;
+		}
+		var qout = qDown ? qDown.slice() : [];
+		lateralNames(info.source, info.target).forEach(function (nm) {
+			var lat = columnSeries(plan, nm);
+			if (lat) qout = addSeries(qout, lat);
+		});
+		var dt = stepSeconds(plan);
+		var dV = [];
+		var bal = [];
+		var acc = 0;
+		var n = labels.length;
+		for (var i = 0; i < n; i++) {
+			var inn = qin && isFinite(Number(qin[i])) ? Number(qin[i]) : 0;
+			var out = qout && isFinite(Number(qout[i])) ? Number(qout[i]) : 0;
+			var step = (inn - out) * (dt[i] || 0);
+			dV.push(Math.round(step * 10) / 10);
+			acc += step;
+			bal.push(Math.round(acc * 10) / 10);
+		}
+		drawChart(card, {
+			legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: chartText() } },
+			grid: { left: 46, right: 46, top: 28, bottom: 22 },
+			tooltip: { trigger: 'axis' },
+			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
+			yAxis: [
+				yAxis('m³/s'),
+				{ type: 'value', name: 'm³', nameLocation: 'end', nameGap: 8, nameTextStyle: { fontSize: 10, color: chartText() }, axisLabel: { fontSize: 9, color: chartText() }, splitLine: { show: false } }
+			],
+			series: [
+				{ name: '入流', type: 'line', showSymbol: false, yAxisIndex: 0, data: qin || [], lineStyle: { width: 1.6 } },
+				{ name: '出流', type: 'line', showSymbol: false, yAxisIndex: 0, data: qout, lineStyle: { width: 1.6 } },
+				{ name: '蓄量变化', type: 'line', showSymbol: false, yAxisIndex: 1, data: dV, lineStyle: { width: 1.4 } },
+				{ name: '水量平衡', type: 'line', showSymbol: false, yAxisIndex: 1, data: bal, lineStyle: { width: 1.4 } }
+			]
+		});
+	}
+
+	function isPinned(id) {
+		for (var i = 0; i < state.pinned.length; i++) {
+			if (state.pinned[i].__nodeId === id) return true;
+		}
+		return false;
+	}
+
+	function pinCard(card) {
+		if (!card || card.__pinned) return;
+		card.__pinned = true;
+		card.classList.add('is-pinned', 'is-open');
+		var close = card.querySelector('.nvc-x');
+		if (close) close.hidden = false;
+		if (state.card === card) {
+			state.card = null;
+			state.cardRows = null;
+			state.hoverId = null;
+			state.open = false;
+		}
+		state.pinned.push(card);
+	}
+
+	function dismissCard(card) {
+		if (!card) return;
+		if (card.__chart && typeof card.__chart.dispose === 'function') card.__chart.dispose();
+		if (card.__levelChart && typeof card.__levelChart.dispose === 'function') card.__levelChart.dispose();
+		if (card.__pinned) {
+			state.pinned = state.pinned.filter(function (c) { return c !== card; });
+		}
+		if (state.card === card) {
+			state.card = null;
+			state.cardRows = null;
+			state.hoverId = null;
+			state.open = false;
+		}
+		if (card.parentNode) card.parentNode.removeChild(card);
+	}
+
+	function bindFolds(card) {
+		card.querySelectorAll('.nvc-fold-h').forEach(function (btn) {
+			btn.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var fold = btn.parentElement;
+				var collapsed = fold.classList.toggle('is-collapsed');
+				btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+				if (!collapsed && window.echarts) {
+					var dom = fold.querySelector('.nvc-chart');
+					var chart = dom && window.echarts.getInstanceByDom(dom);
+					if (chart) chart.resize();
+				}
+				if (card === state.card && state.geom) placeCard(state.geom);
+			});
+		});
+	}
+
+	function bindCardDrag(card) {
+		var head = card.querySelector('.nvc-head');
+		if (!head) return;
+		head.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) return;
+			if (ev.target && ev.target.closest && ev.target.closest('.nvc-x')) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			var startX = ev.clientX;
+			var startY = ev.clientY;
+			var origL = card.offsetLeft;
+			var origT = card.offsetTop;
+			var moved = false;
+			function onMove(e) {
+				var dx = e.clientX - startX;
+				var dy = e.clientY - startY;
+				if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+				moved = true;
+				pinCard(card);
+				card.style.left = Math.round(origL + dx) + 'px';
+				card.style.top = Math.round(Math.max(8, origT + dy)) + 'px';
+			}
+			function onUp() {
+				window.removeEventListener('pointermove', onMove);
+				window.removeEventListener('pointerup', onUp);
+			}
+			window.addEventListener('pointermove', onMove);
+			window.addEventListener('pointerup', onUp);
+		});
+		card.addEventListener('pointerleave', function (ev) {
+			if (card.__pinned || card !== state.card) return;
+			var canvas = document.getElementById('graph-canvas');
+			if (ev.relatedTarget === canvas) return;
+			closeHover();
+		});
+		var close = card.querySelector('.nvc-x');
+		if (close) {
+			close.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+			close.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				dismissCard(card);
+			});
+		}
+	}
+
+	function refreshPinnedCharts() {
+		state.plan = null;
+		state.planKey = '';
+		function again(card) {
+			if (!card || !card.__info) return;
+			card.__chartReady = false;
+			card.__chartSig = '';
+			card.__levelReady = false;
+			card.__levelSig = '';
+			paintSchedule(card, card.__info);
+			if (!card.__info.isCanal) paintLevel(card, card.__info);
+		}
+		state.pinned.forEach(again);
+		again(state.card);
+	}
+
 	/* --------------------------------------------------------------- position */
 
 	function placeCard(geom) {
 		var card = state.card;
-		if (!card || !geom) return;
+		if (!card || !geom || card.__pinned) return;
 		var vw = window.innerWidth;
 		var vh = window.innerHeight;
 		var w = card.offsetWidth || CARD_W;
@@ -747,14 +1303,16 @@
 				state.geom = geom;
 				var info = nodeInfo(g, graph, state.hoverId);
 				var accent = info ? info.accent : (dark ? '#7c6ff7' : '#6850d8');
-				var dt = now - state.hoverAt;
-				var e = dt >= MORPH_MS ? 1 : easeOutBack(clamp(dt / MORPH_MS, 0, 1));
-				var ripple = clamp(dt / RIPPLE_MS, 0, 1) < 1 ? clamp(dt / RIPPLE_MS, 0, 1) : 1;
-				paintSquare(state.ctx, geom, info ? info.name : '', e, ripple, accent, dark);
+				if (SHOW_NODE_MORPH) {
+					var dt = now - state.hoverAt;
+					var e = dt >= MORPH_MS ? 1 : easeOutBack(clamp(dt / MORPH_MS, 0, 1));
+					var ripple = clamp(dt / RIPPLE_MS, 0, 1);
+					paintSquare(state.ctx, geom, info ? info.name : '', e, ripple, accent, dark);
+				}
 				placeCard(geom);
 				if (state.open) updateCardContent(false);
 			}
-		} else if (state.leavingGeom && now < state.leavingAt + EXIT_MS) {
+		} else if (SHOW_NODE_MORPH && state.leavingGeom && now < state.leavingAt + EXIT_MS) {
 			var ge = state.leavingGeom;
 			var k = clamp((now - state.leavingAt) / EXIT_MS, 0, 1);
 			var ef = 1 - easeOutCubic(k);
@@ -764,7 +1322,7 @@
 		}
 
 		// keep painting while the card is open (node may be dragged / camera eased)
-		if (state.hoverId !== null || (state.leavingGeom && now < state.leavingAt + EXIT_MS)) {
+		if (state.hoverId !== null || (SHOW_NODE_MORPH && state.leavingGeom && now < state.leavingAt + EXIT_MS)) {
 			if (!state.raf) state.raf = requestAnimationFrame(frame);
 		}
 	}
@@ -777,6 +1335,10 @@
 
 	function openFor(info) {
 		if (!info) return;
+		if (isPinned(info.id)) {
+			if (state.hoverId !== null) closeHover();
+			return;
+		}
 		if (state.hoverId === info.id) return;
 		ensureCard();
 		state.hoverId = info.id;
@@ -820,6 +1382,39 @@
 
 	/* -------------------------------------------------------------------- boot */
 
+	function approachingCard(ev) {
+		var card = state.card;
+		if (!card || !card.classList.contains('is-open') || card.__pinned || !state.geom) return false;
+		var rect = card.getBoundingClientRect();
+		if (!rect.width || !rect.height) return false;
+		var px = ev.clientX;
+		var py = ev.clientY;
+		var pad = 42;
+		if (px >= rect.left - pad && px <= rect.right + pad && py >= rect.top - pad && py <= rect.bottom + pad) return true;
+		var nx = state.geom.clientX;
+		var ny = state.geom.clientY;
+		var tx = (rect.left + rect.right) / 2;
+		var ty = (rect.top + rect.bottom) / 2;
+		var vx = tx - nx;
+		var vy = ty - ny;
+		var len2 = vx * vx + vy * vy;
+		if (len2 < 1) return false;
+		var t = ((px - nx) * vx + (py - ny) * vy) / len2;
+		if (t < -0.08 || t > 1.2) return false;
+		var dx = px - (nx + t * vx);
+		var dy = py - (ny + t * vy);
+		return dx * dx + dy * dy <= 56 * 56;
+	}
+
+	function concealHiddenCards() {
+		var api = window.OcisMinSupply;
+		if (!api || typeof api.nodeVisible !== 'function') return;
+		if (state.hoverId !== null && !api.nodeVisible(state.hoverId)) closeHover();
+		state.pinned.slice().forEach(function (card) {
+			if (card.__nodeId != null && !api.nodeVisible(card.__nodeId)) dismissCard(card);
+		});
+	}
+
 	function onPointerMove(ev) {
 		var g = gObj();
 		// dragging a node / panning: drop the card so it never fights the gesture
@@ -830,8 +1425,10 @@
 		state.lastPointer = { x: ev.clientX, y: ev.clientY };
 		var info = pickNode(ev.clientX, ev.clientY);
 		if (!info) {
-			// tiny grace period: pointer jitter on the node edge must not flicker
-			if (state.hoverId !== null && performance.now() - state.hoverAt < 180) return;
+			if (state.hoverId !== null && (approachingCard(ev) || performance.now() - state.hoverAt < 180)) {
+				kick();
+				return;
+			}
 			closeHover();
 			return;
 		}
@@ -842,7 +1439,8 @@
 		openFor(info);
 	}
 
-	function onPointerLeave() {
+	function onPointerLeave(ev) {
+		if (ev && ev.relatedTarget && state.card && state.card.contains(ev.relatedTarget)) return;
 		closeHover();
 	}
 
@@ -866,6 +1464,19 @@
 		window.addEventListener('scroll', function () {
 			if (state.hoverId !== null) kick();
 		}, true);
+		document.addEventListener('change', function (ev) {
+			if (!ev.target) return;
+			if (ev.target.id === 'optMilpResultFile') refreshPinnedCharts();
+			if (ev.target.id === 'optMilpObsHours' || ev.target.id === 'optMilpStartTime') {
+				state.pinned.concat(state.card ? [state.card] : []).forEach(function (card) {
+					if (!card || !card.__info || card.__info.isCanal) return;
+					card.__levelReady = false;
+					card.__levelSig = '';
+					paintLevel(card, card.__info);
+				});
+			}
+		});
+		document.addEventListener('ocis-node-visibility', concealHiddenCards);
 		document.addEventListener('keydown', function (ev) {
 			if (ev.key === 'Escape') closeHover();
 		});
