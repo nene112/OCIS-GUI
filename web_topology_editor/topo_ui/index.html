@@ -200,6 +200,14 @@
       color:var(--text);white-space:nowrap;border-radius:4px;
     }
     .toolbar .ocis-free-force-menu label:hover{background:var(--accent-soft)}
+    .toolbar .ocis-free-force-menu,
+    .toolbar .ocis-free-force-menu label,
+    .toolbar .ocis-free-force-menu input,
+    .toolbar .ocis-force-kind-menu,
+    .toolbar .ocis-force-kind-menu label,
+    .toolbar .ocis-force-kind-menu input{
+      user-select:auto;-webkit-user-select:auto;pointer-events:auto;
+    }
     .toolbar .ocis-force-kind{position:relative;margin:0 4px;font-size:12px;flex:0 0 auto;z-index:10002}
     .toolbar .ocis-force-kind > summary{
       list-style:none;cursor:pointer;padding:4px 8px;height:30px;box-sizing:border-box;
@@ -268,7 +276,30 @@
   .nv-node-card .nvc-fold-h span::before{content:"▾";margin-right:6px;color:var(--text-muted);font-weight:500}
   .nv-node-card .nvc-fold.is-collapsed .nvc-fold-h span::before{content:"▸"}
   .nv-node-card .nvc-fold-unit{font-style:normal;font-weight:500;font-size:.77em;color:var(--text-muted)}
-  .nv-node-card .nvc-fold.is-collapsed .nvc-chart{display:none}
+  .nv-node-card .nvc-fold.is-collapsed .nvc-chart,
+  .nv-node-card .nvc-fold.is-collapsed .nvc-chart-legend{display:none}
+  .nvc-chart-legend{
+    position:relative;display:flex;flex-wrap:wrap;justify-content:center;
+    gap:3px 0;margin:4px 0 0;padding:0 34px;min-width:0;
+  }
+  .nvc-chart-legend:not(:has(.nvc-leg-more:not([hidden]))){padding-right:0;padding-left:0}
+  .nvc-leg-item{
+    flex:0 1 25%;max-width:25%;box-sizing:border-box;
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;
+    border:0;background:transparent;cursor:pointer;padding:0 3px;
+    font:500 .73em/1.3 "Source Sans 3","Microsoft YaHei",sans-serif;color:var(--text-dim);
+  }
+  .nvc-leg-item i{width:12px;height:0;border-top:2px solid currentColor;flex:none}
+  .nvc-leg-item i.is-dashed{border-top-style:dashed}
+  .nvc-leg-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nvc-leg-item.is-off{opacity:.35}
+  .nvc-chart-legend.is-folded .nvc-leg-item:nth-child(n+5){display:none}
+  .nvc-leg-more{
+    position:absolute;right:0;top:0;border:0;border-radius:99px;cursor:pointer;
+    padding:1px 6px;background:rgba(91,77,184,.12);color:#5b4db8;
+    font:600 .7em/1.3 "Source Sans 3","Microsoft YaHei",sans-serif;
+  }
+  body.dark .nvc-leg-more{color:#c4b8ff;background:rgba(124,111,247,.2)}
   .nv-node-card.is-canal .nvc-fold-level{display:none}
   .nv-node-card .nvc-head{cursor:grab;touch-action:none}
   .nv-node-card .nvc-x{
@@ -426,6 +457,15 @@
     border-radius:99px;background:#5b4db8;color:#fff;font-size:10px;line-height:16px;font-weight:700;
   }
   .nvc-clip.is-holding .nvc-clip-n{background:#fff;color:#5b4db8}
+  .nvc-clip-clear{
+    height:42px;padding:0 12px;border-radius:14px;cursor:pointer;
+    border:1px solid var(--border,rgba(0,0,0,.12));
+    background:rgba(255,255,255,.94);color:var(--text,#1c1d27);
+    font:600 13px/1 "Source Sans 3","Microsoft YaHei",sans-serif;
+    box-shadow:0 10px 28px -16px rgba(16,18,28,.55);
+  }
+  body.dark .nvc-clip-clear{background:rgba(28,29,38,.94);border-color:rgba(255,255,255,.12);color:#e8e8ef}
+  .nvc-clip-clear:hover{background:rgba(192,57,43,.12);color:#c0392b}
 
   /* 图例居中，一行 4 个，其余折叠 */
   .legend{
@@ -495,6 +535,116 @@
     margin-top:4px;width:100%;border:none;border-radius:8px;cursor:pointer;padding:5px 8px;
     background:#5b4db8;color:#fff;font:inherit;
   }
+  .ocis-net-count{
+    position:absolute;left:8px;top:72px;z-index:13;height:28px;
+    display:flex;align-items:center;gap:10px;padding:0 8px;
+    background:rgba(15,23,42,0.72);color:#a5b4fc;
+    font:12px/28px "Microsoft YaHei",sans-serif;
+    border:0;border-radius:0;box-shadow:none;
+    pointer-events:none;white-space:nowrap;
+  }
+  .ocis-net-count b,.ocis-net-count-mode{font-weight:600;color:#a5b4fc}
+  .ocis-constraint-dlg{
+    position:fixed;top:108px;right:16px;z-index:50;
+    width:min(640px,calc(100vw - 32px));max-height:min(72vh,640px);
+    display:flex;flex-direction:column;
+    border-radius:16px;overflow:hidden;
+    background:rgba(255,255,255,.97);
+    border:1px solid var(--border,rgba(0,0,0,.12));
+    box-shadow:0 18px 40px -22px rgba(16,18,28,.55);
+    font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;
+    color:var(--text,#1c1d27);
+  }
+  .ocis-constraint-dlg[hidden]{display:none}
+  body.dark .ocis-constraint-dlg{
+    color:#e8e8ef;background:rgba(28,29,38,.97);border-color:rgba(255,255,255,.12);
+  }
+  .ocis-constraint-head,.ocis-constraint-foot{
+    display:flex;align-items:center;gap:8px;padding:10px 12px;
+  }
+  .ocis-constraint-head strong{font-size:15px}
+  #ocisConstraintStatus{flex:1;min-width:0;color:var(--text-dim,#666)}
+  #ocisConstraintStatus.is-bad{color:#b42318}
+  .ocis-constraint-head button,.ocis-constraint-foot button{
+    border:none;border-radius:999px;cursor:pointer;padding:5px 12px;
+    font:inherit;font-weight:650;color:#fff;background:#5b4db8;
+  }
+  .ocis-constraint-foot button:disabled{opacity:.45;cursor:default}
+  .ocis-constraint-foot{flex-wrap:wrap}
+  .ocis-constraint-foot span{flex:1 1 180px;font-size:12px;color:var(--text-dim,#666)}
+  .ocis-constraint-scroll{overflow:auto;border-top:1px solid var(--border,rgba(0,0,0,.08));border-bottom:1px solid var(--border,rgba(0,0,0,.08))}
+  .ocis-constraint-table tbody tr.is-selected td{background:rgba(91,77,184,.16)}
+  .ocis-constraint-band{
+    position:fixed;z-index:80;pointer-events:none;
+    border:1px solid #5b4db8;background:rgba(91,77,184,.16);
+  }
+  .ocis-constraint-table{width:100%;border-collapse:collapse}
+  .ocis-constraint-table th,.ocis-constraint-table td{
+    padding:6px 8px;text-align:left;white-space:nowrap;border-bottom:1px solid rgba(16,18,28,.08);
+  }
+  .ocis-constraint-table input{
+    width:88px;padding:3px 6px;border-radius:8px;
+    border:1px solid var(--border,rgba(0,0,0,.16));font:inherit;background:#fff;color:inherit;
+  }
+  .ocis-constraint-table input.is-dirty{border-color:#5b4db8;background:#f4f1ff}
+  body.dark .ocis-constraint-table input{background:#1c1d26;border-color:rgba(255,255,255,.16)}
+  .ocis-topo-side:has(.ocis-sched-log.is-open){max-width:min(720px,calc(100vw - 32px))}
+  .ocis-sched-log{display:flex;flex-direction:column;align-items:flex-end}
+  .ocis-sched-log.is-open > .ocis-layer-btn{background:#5b4db8;color:#fff}
+  .ocis-sched-panel{
+    display:grid;grid-template-rows:0fr;width:min(640px,calc(100vw - 32px));
+    opacity:0;transform:translateY(-8px) scale(.98);transform-origin:top right;
+    transition:grid-template-rows .46s cubic-bezier(.16,1.15,.32,1),opacity .28s ease,transform .46s cubic-bezier(.16,1.15,.32,1);
+    pointer-events:none;
+  }
+  .ocis-sched-log.is-open .ocis-sched-panel{
+    grid-template-rows:1fr;opacity:1;transform:none;pointer-events:auto;margin-top:8px;
+  }
+  .ocis-sched-panel-inner{
+    overflow:hidden;min-height:0;border-radius:16px;
+    background:transparent;border:0 solid transparent;box-shadow:none;
+    padding:0 12px;
+  }
+  .ocis-sched-log.is-open .ocis-sched-panel-inner{
+    padding:10px 12px 12px;background:rgba(255,255,255,.96);
+    border-width:1px;border-color:var(--border,rgba(0,0,0,.12));
+    box-shadow:0 18px 40px -22px rgba(16,18,28,.55);
+  }
+  body.dark .ocis-sched-log.is-open .ocis-sched-panel-inner{background:rgba(28,29,38,.96);border-color:rgba(255,255,255,.12);color:#e8e8ef}
+  .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:var(--text-dim,#666)}
+  .ocis-sched-scroll{max-height:46vh;overflow:auto}
+  .ocis-sched-table{width:100%;border-collapse:collapse;font:13px/1.35 "Source Sans 3","Microsoft YaHei",sans-serif}
+  .ocis-sched-table th,.ocis-sched-table td{
+    border-bottom:1px solid var(--border,rgba(0,0,0,.08));padding:4px 6px;text-align:left;white-space:nowrap;
+  }
+  .ocis-sched-table th + th,.ocis-sched-table td + td{border-left:1px solid rgba(16,18,28,.16)}
+  body.dark .ocis-sched-table th + th,body.dark .ocis-sched-table td + td{border-left-color:rgba(255,255,255,.18)}
+  .ocis-sched-table th:first-child{font-weight:650}
+  .ocis-sched-table th:first-child,.ocis-sched-table thead th{vertical-align:middle}
+  .ocis-sched-grip{
+    border:0;background:transparent;color:#8b8b98;cursor:grab;padding:0 4px 0 0;
+    font:14px/1 sans-serif;vertical-align:middle;
+  }
+  .ocis-sched-grip:active,body.ocis-sched-dragging .ocis-sched-grip{cursor:grabbing}
+  body.ocis-sched-dragging{cursor:grabbing;user-select:none}
+  .ocis-sched-table tr.is-dragging,.ocis-sched-table th.is-dragging{opacity:.45}
+  .ocis-sched-table input{
+    width:7.5em;max-width:28vw;border:1px solid transparent;border-radius:6px;background:transparent;
+    color:inherit;font:inherit;padding:3px 4px;
+  }
+  .ocis-sched-table input:focus{border-color:#5b4db8;background:rgba(91,77,184,.06);outline:none}
+  .ocis-sched-col{font-weight:650}
+  .ocis-sched-x{
+    border:0;background:transparent;color:var(--text-muted,#888);cursor:pointer;font-size:14px;line-height:1;padding:0 4px;
+  }
+  .ocis-sched-add{
+    margin-top:8px;border:0;border-radius:999px;cursor:pointer;padding:6px 12px;
+    background:#5b4db8;color:#fff;font:600 12px/1 "Source Sans 3","Microsoft YaHei",sans-serif;
+  }
+  .ocis-sched-empty{color:var(--text-muted,#888);white-space:normal}
+  .ocis-sched-table tr.is-flash th{background:rgba(91,77,184,.16)}
+  @keyframes ocisSchedIn{from{background:rgba(91,77,184,.28)}to{background:transparent}}
+  .ocis-sched-table tr.is-flash{animation:ocisSchedIn .8s ease}
 
   /* 调度计算直接打开三维「优化调度」。对话框要盖过工具栏。 */
   .ui-dialog{z-index:13000 !important}
@@ -556,9 +706,6 @@
           <label><input type="checkbox" data-free="other" /> 其他未匹配</label>
         </div>
       </details>
-      <button type="button" class="btn" id="ocisAttractLayerBtn" title="虚线显示吸引关系；力由「空间分布」施加，旁边「力度」可调">
-        <i class="ph-line-segment-bold"></i> 吸引
-      </button>
       <button class="btn" @click="resetGraph"><i class="ph-arrow-counter-clockwise-bold"></i> reset</button>
       <button type="button" class="btn" id="ocisExportPng" title="按当前所见布局/风格导出 PNG（含文字），可选分辨率">
         <i class="ph-camera-bold"></i> <span class="ocis-export-label">截图</span>
@@ -986,6 +1133,48 @@
           </div>
 
           <div class="settings-section">
+            <details class="ocis-pace-fold" id="ocisPaceFold">
+              <summary style="cursor:pointer;font-size:12px;font-weight:600;opacity:.9;user-select:none;padding:4px 0">
+                运行流畅
+              </summary>
+              <p style="margin:6px 0 8px;font-size:11px;opacity:.7;line-height:1.4">
+                力导低于目标帧率时少算几遍。θ 越大，斥力越省，也越粗。关掉帧末弹簧少一次全图扫描。
+              </p>
+              <div class="setting-row">
+                <label>计算遍数</label>
+                <div class="slider-group">
+                  <select id="ocisPacePasses" title="自动会在低于目标帧率时从 3 减到 1" style="flex:1;min-width:0;height:28px;padding:0 6px;border-radius:4px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);font-size:12px">
+                    <option value="auto">自动</option>
+                    <option value="1">固定 1 遍</option>
+                    <option value="2">固定 2 遍</option>
+                    <option value="3">固定 3 遍</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label>目标帧率</label>
+                <div class="slider-group">
+                  <input type="range" id="ocisPaceFps" min="30" max="120" step="5" value="60" />
+                  <span class="slider-val" id="ocisPaceFpsVal">60</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label>Barnes-Hut θ</label>
+                <div class="slider-group">
+                  <input type="range" id="ocisPaceTheta" min="0.1" max="1.5" step="0.05" value="0.3" />
+                  <span class="slider-val" id="ocisPaceThetaVal">0.30</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label>帧末再算弹簧</label>
+                <div class="toggle-group">
+                  <input type="checkbox" id="ocisPaceExtra" checked />
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="settings-section">
             <div class="settings-section-title">Physics</div>
 
             <div class="setting-row">
@@ -1361,7 +1550,7 @@
       const g = window.g;
       if (!g || g.__ocisForceKeepAliveInstalled) return !!g;
       g.__ocisForceKeepAliveInstalled = true;
-      window.__ocisForcePaused = false;
+      if (window.__ocisForcePaused == null) window.__ocisForcePaused = true;
 
       const origStart = typeof g.startLayout === "function" ? g.startLayout.bind(g) : null;
       const origStop = typeof g.stopLayout === "function" ? g.stopLayout.bind(g) : null;
@@ -1392,7 +1581,9 @@
 
       if (origStart) {
         g.startLayout = function (opts) {
-          window.__ocisForcePaused = false;
+          const holdOpen = !!window.__ocisHoldInitialPause;
+          if (holdOpen) window.__ocisHoldInitialPause = false;
+          const keepPaused = holdOpen || !!window.__ocisForcePaused;
           const merged = Object.assign({
             maxIterations: 1e9,
             springLength: springLenFromNodes(),
@@ -1400,6 +1591,14 @@
             damping: 0.85
           }, opts || {});
           const ret = origStart(merged);
+          if (keepPaused) {
+            if (g.layout) {
+              g.layout.animated = false;
+              if (typeof g.layout.stop === "function") g.layout.stop();
+              else g.layout.running = false;
+            }
+            return ret;
+          }
           // Always continuous unless user paused.
           if (origSetAnimated) origSetAnimated(true);
           else if (g.layout) g.layout.animated = true;
@@ -1456,6 +1655,10 @@
         const btn = ev.target && ev.target.closest && ev.target.closest(".toolbar .btn");
         if (!btn) return;
         const t = (btn.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (ev.isTrusted && (t === "pause" || t === "layout" || t === "animated")) {
+          window.__ocisUserLayoutChoice = true;
+        }
+        if (t === "layout" && ev.isTrusted) window.__ocisHoldInitialPause = false;
         if (t === "pause") {
           window.__ocisForcePaused = true;
           return;
@@ -1497,6 +1700,7 @@
       if (!g) return false;
       installForceKeepAlive();
       window.__ocisForcePaused = false;
+      window.__ocisHoldInitialPause = false;
       try {
         if (typeof g.stopGPULayout === "function") g.stopGPULayout();
       } catch (e0) { /* ignore */ }
@@ -1623,7 +1827,30 @@
       return true;
     }
 
+    window.__ocisForcePaused = true;
+    window.__ocisHoldInitialPause = true;
     window.__ocisStartForceLayout = startForceLayout;
+    (function bootPaused() {
+      const started = Date.now();
+      const timer = setInterval(function () {
+        if (window.__ocisUserLayoutChoice) {
+          clearInterval(timer);
+          return;
+        }
+        const btn = Array.from(document.querySelectorAll(".toolbar .btn")).find(function (el) {
+          const t = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+          return t === "pause";
+        });
+        if (!btn || !window.g) {
+          if (Date.now() - started > 20000) clearInterval(timer);
+          return;
+        }
+        if (!window.g.layout && Date.now() - started < 8000) return;
+        clearInterval(timer);
+        if (window.__ocisUserLayoutChoice || !window.__ocisForcePaused) return;
+        btn.click();
+      }, 100);
+    })();
     window.__ocisNormalizeGraphForFit = normalizeGraphForFit;
     window.__ocisInstallForceKeepAlive = installForceKeepAlive;
 
@@ -2342,9 +2569,9 @@
   <script src="/canvas2d-fallback.js"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=38"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=41"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
-  <script src="/topo_ui/graph-node-hovercard.js?v=11"></script>
+  <script src="/topo_ui/graph-node-hovercard.js?v=13"></script>
   <script>
   (function () {
     var KEY = 'ocisLegendOpen';
@@ -2384,15 +2611,17 @@
   })();
   </script>
   <link rel="stylesheet" href="/js/jquery-ui.min.css">
-  <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261118topo1">
+  <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261118obs3">
   <script src="/js/jquery-3.4.1.min.js"></script>
   <script src="/js/jquery-ui.min.js"></script>
   <script src="/js/echarts.min.js"></script>
   <script src="/js/nvChartTheme.js?v=20260923a"></script>
   <script src="/js/nvScheduleHeatmap.js?v=20261118year1"></script>
-  <script src="/js/nvOptMilp.js?v=20261118year2"></script>
-  <script src="/topo_ui/graph-min-supply.js?v=11"></script>
-  <script src="/topo_ui/graph-opt-schedule.js?v=17"></script>
+  <script src="/js/nvOptMilp.js?v=20261118obs3"></script>
+  <script src="/topo_ui/graph-min-supply.js?v=12"></script>
+  <script src="/topo_ui/graph-opt-schedule.js?v=18"></script>
+  <script src="/topo_ui/graph-schedule-editor.js?v=2"></script>
+  <script src="/topo_ui/graph-network-status.js?v=3"></script>
 
 </body>
 </html>

@@ -31,10 +31,32 @@
 		else bar.appendChild(btn);
 	}
 
+	var SUPPLY_KEY = 'ocisMinSupplySelection';
+
+	function layerSupplyOn() {
+		var api = window.OcisMinSupply;
+		return !!(api && typeof api.active === 'function' && api.active());
+	}
+
+	function inheritLayerState() {
+		var api = window.OcisMinSupply;
+		var on = layerSupplyOn();
+		var selection = on && api && typeof api.selection === 'function' ? api.selection() : null;
+		try {
+			if (selection) sessionStorage.setItem(SUPPLY_KEY, JSON.stringify(selection));
+			else sessionStorage.removeItem(SUPPLY_KEY);
+		} catch (e) { /* ignore */ }
+		var btn = document.getElementById('optMilpMinSupply');
+		if (btn) {
+			btn.classList.toggle('is-active', on);
+			btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+		}
+	}
+
 	function syncSupplyLayer() {
 		var btn = document.getElementById('optMilpMinSupply');
 		var api = window.OcisMinSupply;
-		if (!btn || !api) return;
+		if (!btn || !api || btn.__ocisInherit) return;
 		var on = btn.getAttribute('aria-pressed') === 'true';
 		if (on && !api.active()) {
 			api.show({}).catch(function () { /* 图层失败不挡住窗口 */ });
@@ -65,9 +87,12 @@
 		if (name && typeof window.NVOptMilp.ensureCase === 'function') {
 			window.NVOptMilp.ensureCase(name);
 		}
+		var btn = document.getElementById('optMilpMinSupply');
+		if (btn) btn.__ocisInherit = true;
+		inheritLayerState();
 		window.NVOptMilp.show();
+		if (btn) btn.__ocisInherit = false;
 		watchSupplyButton();
-		syncSupplyLayer();
 	}
 
 	function boot() {

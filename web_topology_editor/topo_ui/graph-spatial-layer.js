@@ -918,6 +918,43 @@
 	/** Original GraphGPU stops at 1000 steps. The keep-alive otherwise ticks forever. */
 	var freeForceSteps = 0;
 	var FREE_FORCE_MAX_STEPS = 1000;
+	var PACE_KEY = 'ocisTopoPace';
+	var pacePrefs = { mode: 'auto', targetFps: 60, theta: 0.3, extraSpring: true };
+
+	function loadPacePrefs() {
+		try {
+			var raw = JSON.parse(localStorage.getItem(PACE_KEY) || 'null');
+			if (!raw || typeof raw !== 'object') return;
+			if (raw.mode === 'auto' || raw.mode === '1' || raw.mode === '2' || raw.mode === '3') pacePrefs.mode = raw.mode;
+			if (isFinite(Number(raw.targetFps))) pacePrefs.targetFps = Math.max(30, Math.min(120, Number(raw.targetFps)));
+			if (isFinite(Number(raw.theta))) pacePrefs.theta = Math.max(0.1, Math.min(1.5, Number(raw.theta)));
+			if (typeof raw.extraSpring === 'boolean') pacePrefs.extraSpring = raw.extraSpring;
+		} catch (e) { /* ignore */ }
+	}
+
+	function persistPacePrefs() {
+		try { localStorage.setItem(PACE_KEY, JSON.stringify(pacePrefs)); } catch (e) { /* ignore */ }
+	}
+
+	function syncPaceUi() {
+		var mode = document.getElementById('ocisPacePasses');
+		if (mode) mode.value = pacePrefs.mode;
+		var fps = document.getElementById('ocisPaceFps');
+		var fpsVal = document.getElementById('ocisPaceFpsVal');
+		if (fps) fps.value = String(pacePrefs.targetFps);
+		if (fpsVal) fpsVal.textContent = String(pacePrefs.targetFps);
+		var theta = document.getElementById('ocisPaceTheta');
+		var thetaVal = document.getElementById('ocisPaceThetaVal');
+		if (theta) theta.value = String(pacePrefs.theta);
+		if (thetaVal) thetaVal.textContent = pacePrefs.theta.toFixed(2);
+		var extra = document.getElementById('ocisPaceExtra');
+		if (extra) extra.checked = pacePrefs.extraSpring !== false;
+	}
+
+	function applyPaceTheta(layout) {
+		if (!layout || !layout.config || !isFinite(pacePrefs.theta)) return;
+		layout.config.barnesHutTheta = pacePrefs.theta;
+	}
 	/** vis.js / GraphGPU defaults (CPU Sr and GPU compute shader share these). */
 	var GRAPH_FORCE = {
 		gravitationalConstant: -0.25,
@@ -1793,10 +1830,93 @@
 		return n;
 	}
 
+	/**
+	 * GraphGPU 的 start() 每帧固定 tick 3 次。这里换成按帧间隔收放：
+	 * 平滑帧时间超过 16.7ms（不到 60 帧）就少算一遍，预测加一遍仍低于约 14ms 再加回。
+	 */
+	function installFramePace(layout) {
+		if (!layout || layout.__ocisFramePace) return;
+		var passes = 3;
+		var ema = 16.7;
+		var seen = 0;
+		var cooldown = 0;
+		var last = 0;
+		function passCap() {
+			if (pacePrefs.mode === '1' || pacePrefs.mode === '2' || pacePrefs.mode === '3') return Number(pacePrefs.mode);
+			return 3;
+		}
+		function consider(dt) {
+			if (pacePrefs.mode !== 'auto') {
+				passes = passCap();
+				return;
+			}
+			if (!(dt > 0) || dt >= 100) return;
+			ema = ema * 0.8 + dt * 0.2;
+			seen += 1;
+			if (cooldown > 0) {
+				cooldown -= 1;
+				return;
+			}
+			if (seen <= 6) return;
+			var limit = 1000 / Math.max(30, pacePrefs.targetFps || 60);
+			var per = ema / Math.max(1, passes);
+			if (ema > limit && passes > 1) {
+				passes -= 1;
+				cooldown = 10;
+			} else if (passes < passCap() && per * (passes + 1) < limit * 0.84) {
+				passes += 1;
+				cooldown = 10;
+			}
+		}
+		layout.__ocisFramePace = function () {
+			return {
+				passes: passes,
+				ema: ema,
+				fps: ema > 0 ? 1000 / ema : 0
+			};
+		};
+		layout.start = function () {
+			if (layout.running) return;
+			layout.running = true;
+			if (!layout.animated) layout.iteration = 0;
+			if (typeof layout.ensureBuffers === 'function') layout.ensureBuffers();
+			var loop = function (now) {
+				if (!layout.running) return;
+				if (last) consider(now - last);
+				else if (pacePrefs.mode !== 'auto') passes = passCap();
+				last = now;
+				applyPaceTheta(layout);
+				var speed = 0;
+				var n;
+				for (n = 0; n < passes; n++) {
+					speed = layout.tick();
+					layout.iteration += 1;
+				}
+				if (typeof layout.onTick === 'function') {
+					try { layout.onTick.call(layout, layout.iteration, speed); } catch (eTick) { /* ignore */ }
+				}
+				var cfg = layout.config || {};
+				if (!layout.animated && (speed < cfg.minVelocity || layout.iteration >= cfg.maxIterations)) {
+					layout.stop();
+					return;
+				}
+				requestAnimationFrame(loop);
+			};
+			requestAnimationFrame(loop);
+		};
+		if (layout.running) {
+			layout.running = false;
+			requestAnimationFrame(function () {
+				if (!layout.running && window.g && window.g.layout === layout) layout.start();
+			});
+		}
+	}
+
 	function hookAttractorTick() {
 		var g = gObj();
 		if (!g || !g.layout || typeof g.layout.tick !== 'function') return;
 		var layout = g.layout;
+		installFramePace(layout);
 		if (!layout.__ocisAttractorWrapped) {
 			var origTick = layout.tick.bind(layout);
 			layout.tick = function () {
@@ -1840,12 +1960,14 @@
 				if (gg && gg.layout && !gg.layout.__ocisAttractorWrapped) {
 					hookAttractorTick();
 				}
-				disableGlobalSprings();
-				if (!(freeForceTypes && freeForceTypes.size > 0)) syncGpuSpringFromPositions();
-				if (spatialActive) applyHierarchicalAttractors();
-				else {
-					applyPerEdgeSprings();
-					applyStubAttraction();
+				if (pacePrefs.extraSpring !== false) {
+					disableGlobalSprings();
+					if (!(freeForceTypes && freeForceTypes.size > 0)) syncGpuSpringFromPositions();
+					if (spatialActive) applyHierarchicalAttractors();
+					else {
+						applyPerEdgeSprings();
+						applyStubAttraction();
+					}
 				}
 				if (gg && gg.markDirty) gg.markDirty();
 				window.__ocisSpatialAttractRaf = requestAnimationFrame(loop);
@@ -2310,6 +2432,42 @@
 		onParamUserChange(name);
 	}
 
+	/** 页面禁了文字选择，主线程一卡，原生勾选的按下和松开会落在不同地方。改为松手切换。挂在 document 上，避免 Vue 重绘工具栏后监听丢失。 */
+	function bindStableChecks() {
+		if (document.documentElement.__ocisStableMenus) return;
+		document.documentElement.__ocisStableMenus = true;
+		var down = null;
+		document.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) return;
+			var menu = ev.target.closest && (ev.target.closest('#ocisFreeForceMenu') || ev.target.closest('#ocisForceKindMenu'));
+			if (!menu) return;
+			var attr = menu.id === 'ocisFreeForceMenu' ? 'data-free' : 'data-force-kind';
+			var lab = ev.target.closest('label');
+			var inp = lab && lab.querySelector('input[' + attr + ']');
+			if (!inp) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			down = { lab: lab, attr: attr, x: ev.clientX, y: ev.clientY, pid: ev.pointerId };
+		}, true);
+		document.addEventListener('pointerup', function (ev) {
+			if (!down || ev.pointerId !== down.pid) return;
+			var start = down;
+			down = null;
+			var dx = ev.clientX - start.x;
+			var dy = ev.clientY - start.y;
+			if (dx * dx + dy * dy > 64) return;
+			if (!start.lab.isConnected) return;
+			var inp = start.lab.querySelector('input[' + start.attr + ']');
+			if (!inp) return;
+			inp.checked = !inp.checked;
+			inp.dispatchEvent(new Event('change', { bubbles: true }));
+		}, true);
+		document.addEventListener('click', function (ev) {
+			var menu = ev.target.closest && (ev.target.closest('#ocisFreeForceMenu') || ev.target.closest('#ocisForceKindMenu'));
+			if (menu && ev.target.closest('label')) ev.preventDefault();
+		}, true);
+	}
+
 	function wireUi() {
 		try {
 			var saved = Number(localStorage.getItem(SCALE_KEY));
@@ -2321,6 +2479,9 @@
 		syncSpatialForceUi();
 		loadFreeForceTypes();
 		loadForceKinds();
+		loadPacePrefs();
+		syncPaceUi();
+		bindStableChecks();
 		try {
 			var savedK = Number(localStorage.getItem(ATTRACT_K_KEY));
 			writeAttractK(isFinite(savedK) && savedK > 0 ? savedK : 1, false);
@@ -2374,6 +2535,7 @@
 				setTimeout(function () {
 					syncToggleUi();
 					syncSpatialForceUi();
+					syncPaceUi();
 				}, 50);
 			}
 		});
@@ -2416,6 +2578,16 @@
 				if (spatialActive) applyHierarchicalAttractors();
 				return;
 			}
+			if (inp.id === 'ocisPacePasses') {
+				pacePrefs.mode = inp.value === '1' || inp.value === '2' || inp.value === '3' ? inp.value : 'auto';
+				persistPacePrefs();
+				return;
+			}
+			if (inp.id === 'ocisPaceExtra') {
+				pacePrefs.extraSpring = !!inp.checked;
+				persistPacePrefs();
+				return;
+			}
 			var key = inp.getAttribute('data-free');
 			if (!key || !inp.closest('#ocisFreeForceMenu')) return;
 			if (inp.checked) freeForceTypes.add(key);
@@ -2454,6 +2626,18 @@
 			}
 			var paramName = ev.target.getAttribute('data-spatial-param');
 			if (paramName && SPATIAL_PARAMS[paramName]) onParamUserChange(paramName);
+			if (ev.target.id === 'ocisPaceFps') {
+				pacePrefs.targetFps = Math.max(30, Math.min(120, Number(ev.target.value) || 60));
+				var fpsVal = document.getElementById('ocisPaceFpsVal');
+				if (fpsVal) fpsVal.textContent = String(pacePrefs.targetFps);
+				persistPacePrefs();
+			} else if (ev.target.id === 'ocisPaceTheta') {
+				pacePrefs.theta = Math.max(0.1, Math.min(1.5, Number(ev.target.value) || 0.3));
+				var thetaVal = document.getElementById('ocisPaceThetaVal');
+				if (thetaVal) thetaVal.textContent = pacePrefs.theta.toFixed(2);
+				persistPacePrefs();
+				applyPaceTheta(gObj() && gObj().layout);
+			}
 		});
 		document.addEventListener('wheel', function (ev) {
 			var kWrap = ev.target && ev.target.closest && ev.target.closest('#ocisAttractKWrap');

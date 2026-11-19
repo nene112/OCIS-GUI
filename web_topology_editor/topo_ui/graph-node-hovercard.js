@@ -458,6 +458,7 @@
 		bindCardDrag(el);
 		bindCardResize(el);
 		bindFolds(el);
+		bindChartLegend(el);
 		return el;
 	}
 
@@ -825,6 +826,79 @@
 		return option;
 	}
 
+	var LEGEND_COLORS = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc'];
+
+	function escHtml(s) {
+		return String(s == null ? '' : s)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;');
+	}
+
+	function legendMeta(option) {
+		var list = [];
+		(option && option.series || []).forEach(function (s) {
+			if (!s || !s.name) return;
+			var i = list.length;
+			list.push({
+				name: String(s.name),
+				color: (s.itemStyle && s.itemStyle.color) || (s.lineStyle && s.lineStyle.color) || LEGEND_COLORS[i % LEGEND_COLORS.length],
+				dashed: !!(s.lineStyle && s.lineStyle.type === 'dashed')
+			});
+		});
+		return list;
+	}
+
+	function renderChartLegend(dom, items) {
+		var host = dom.previousElementSibling;
+		if (!host || !host.classList || !host.classList.contains('nvc-chart-legend')) {
+			host = document.createElement('div');
+			host.className = 'nvc-chart-legend is-folded';
+			dom.parentNode.insertBefore(host, dom);
+		}
+		if (!items.length) {
+			host.hidden = true;
+			host.innerHTML = '';
+			return;
+		}
+		host.hidden = false;
+		if (items.length <= 4) host.classList.add('is-folded');
+		var folded = host.classList.contains('is-folded');
+		host.innerHTML = items.map(function (item) {
+			return '<button type="button" class="nvc-leg-item" data-name="' + escHtml(item.name) + '">' +
+				'<i class="' + (item.dashed ? 'is-dashed' : '') + '" style="color:' + escHtml(item.color) + '"></i>' +
+				'<span>' + escHtml(item.name) + '</span></button>';
+		}).join('') +
+			'<button type="button" class="nvc-leg-more"' + (items.length > 4 ? '' : ' hidden') + '>' +
+			(folded ? '展开' : '收起') + '</button>';
+	}
+
+	function bindChartLegend(card) {
+		card.addEventListener('click', function (ev) {
+			var more = ev.target && ev.target.closest && ev.target.closest('.nvc-leg-more');
+			if (more && card.contains(more)) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var host = more.parentElement;
+				var folded = host.classList.toggle('is-folded');
+				more.textContent = folded ? '展开' : '收起';
+				if (card === state.card && state.geom) placeCard(state.geom);
+				return;
+			}
+			var item = ev.target && ev.target.closest && ev.target.closest('.nvc-leg-item');
+			if (!item || !card.contains(item)) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			var fold = item.closest('.nvc-fold');
+			var dom = fold && fold.querySelector('.nvc-chart');
+			var chart = dom && window.echarts && window.echarts.getInstanceByDom(dom);
+			var name = item.getAttribute('data-name');
+			if (chart && name) chart.dispatchAction({ type: 'legendToggleSelect', name: name });
+			item.classList.toggle('is-off');
+		});
+	}
+
 	function drawChart(card, option, slot) {
 		var dom = card.querySelector(slot || '.nvc-chart-flow');
 		if (!dom) return;
@@ -834,8 +908,11 @@
 		}
 		var chart = window.echarts.getInstanceByDom(dom);
 		if (!chart) chart = window.echarts.init(dom);
+		var items = legendMeta(option);
+		if (items.length) option.legend = { show: false, data: items.map(function (item) { return item.name; }) };
 		scaleOptionFonts(option);
 		chart.setOption(option, true);
+		renderChartLegend(dom, items);
 		if (slot === '.nvc-chart-level') card.__levelChart = chart;
 		else card.__chart = chart;
 	}
@@ -888,7 +965,7 @@
 			return;
 		}
 		drawChart(card, {
-			grid: { left: 46, right: 12, top: 22, bottom: 22 },
+			grid: { left: 46, right: 12, top: 16, bottom: 22 },
 			tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m³/s'; } },
 			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
 			yAxis: yAxis('m³/s'),
@@ -1003,8 +1080,7 @@
 				return;
 			}
 			drawChart(card, {
-				legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: chartText() } },
-				grid: { left: 42, right: 12, top: 22, bottom: 22 },
+				grid: { left: 42, right: 12, top: 16, bottom: 22 },
 				tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m'; } },
 				xAxis: {
 					type: 'time',
@@ -1056,8 +1132,7 @@
 			bal.push(Math.round(acc * 10) / 10);
 		}
 		drawChart(card, {
-			legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: chartText() } },
-			grid: { left: 46, right: 46, top: 28, bottom: 22 },
+			grid: { left: 46, right: 46, top: 16, bottom: 22 },
 			tooltip: { trigger: 'axis' },
 			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
 			yAxis: [
@@ -1314,6 +1389,16 @@
 		syncClip();
 	}
 
+	function clearPinnedCards() {
+		state.clipBusy = false;
+		var cards = state.pinned.slice();
+		document.querySelectorAll('.nv-node-card.is-pinned, .nv-node-card.is-stashed, .nv-node-card.is-docking').forEach(function (card) {
+			if (cards.indexOf(card) < 0) cards.push(card);
+		});
+		cards.forEach(function (card) { dismissCard(card); });
+		syncClip();
+	}
+
 	function applyFontScale(next, repaint) {
 		var n = Math.round(Math.max(0.8, Math.min(1.8, next)) * 10) / 10;
 		try { localStorage.setItem(FONT_KEY, String(n)); } catch (e) { /* ignore */ }
@@ -1345,6 +1430,7 @@
 			'<span class="nvc-clip-pct">100%</span>' +
 			'<button type="button" data-d="1" title="增大字号">A+</button>' +
 			'</div>' +
+			'<button type="button" class="nvc-clip-clear" title="清除已固定的卡片">清空</button>' +
 			'<button type="button" class="nvc-clip-btn" title="收纳当前卡片" aria-label="卡片夹">' +
 			'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
 			'<path d="M9 7.5V16a3 3 0 0 0 6 0V6.5a2 2 0 0 0-4 0V15a1 1 0 0 0 2 0V8"/>' +
@@ -1359,6 +1445,11 @@
 			ev.preventDefault();
 			ev.stopPropagation();
 			applyFontScale(readFontScale() + Number(btn.getAttribute('data-d')) * 0.1, true);
+		});
+		el.querySelector('.nvc-clip-clear').addEventListener('click', function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			clearPinnedCards();
 		});
 		el.querySelector('.nvc-clip-btn').addEventListener('click', function (ev) {
 			ev.preventDefault();

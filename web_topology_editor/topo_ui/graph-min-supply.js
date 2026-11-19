@@ -547,11 +547,47 @@
 		}, 250);
 	}
 
+	function census() {
+		var graph = graphOf();
+		if (!graph || typeof graph.activeNodeIds !== 'function') return null;
+		var selected = null;
+		if (state.active && state.selection && state.selection.nodes && state.selection.nodes.length) {
+			selected = Object.create(null);
+			state.selection.nodes.forEach(function (name) {
+				if (name) selected[String(name)] = true;
+			});
+		}
+		var keep = Object.create(null);
+		var nodes = 0;
+		graph.activeNodeIds().forEach(function (id) {
+			var node = graph.getNode(id);
+			if (!node) return;
+			var on = !selected || nodeKept(node, selected);
+			keep[id] = on;
+			if (on) nodes += 1;
+		});
+		var edges = 0;
+		var edgesKnown = typeof graph.activeEdgeIds === 'function' && graph.edgeIndices;
+		if (edgesKnown) {
+			graph.activeEdgeIds().forEach(function (id) {
+				var a = graph.edgeIndices[id * 2];
+				var b = graph.edgeIndices[id * 2 + 1];
+				if (keep[a] && keep[b]) edges += 1;
+			});
+		}
+		return {
+			nodes: nodes,
+			edges: edgesKnown ? edges : null,
+			supply: !!selected
+		};
+	}
+
 	window.OcisMinSupply = {
 		show: show,
 		clear: clear,
 		toggle: toggle,
 		active: function () { return state.active; },
+		census: census,
 		nodeVisible: nodeVisible,
 		setShowOutside: setShowOutside,
 		selection: function () {
