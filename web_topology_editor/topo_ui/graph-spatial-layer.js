@@ -149,6 +149,92 @@
 		}
 	}
 
+	function restoreNonSpatialForce(layout) {
+		var c = layout && layout.config;
+		if (!c) return;
+		if (c.__ocisCenterPull > 0) c.centralGravity = c.__ocisCenterPull;
+		if (c.__ocisSavedG != null && isFinite(c.__ocisSavedG)) {
+			c.gravitationalConstant = c.__ocisSavedG;
+			c.__ocisSavedG = null;
+		}
+	}
+
+	/**
+	 * 没有 SHP、也没开自由力导的节点不另加力，只留求解器里的速度，靠阻尼惯性停下。
+	 * 空间分布打开时，渠段和内边界仍由各自的约束带动。
+	 */
+	function nodeMayBeDriven(node) {
+		if (!node) return false;
+		if (allowFreeForce(nodeTypeKey(node)) || allowFreeForce('other')) return true;
+		if (spatialActive && isCanalNode(node)) return true;
+		if (isShpAnchorNode(node)) return true;
+		return false;
+	}
+
+	/** type-0 / type-4 的惯性以 type-2、渠段为准：求解器阻尼速度，不加缩放中心的额外力。 */
+	function keepsOwnInertia(node) {
+		var key = nodeTypeKey(node);
+		return key === 'type-0' || key === 'type-4';
+	}
+
+	/**
+	 * GraphGPU 的中心引力拉向坐标原点。缩放中心不在原点时，节点会一起离开缩放中心。
+	 * 远距离互斥（负的 gravitationalConstant）则把节点从云团中心推开。
+	 * 不空间分布时关掉这股远距离互斥。有 SHP、且不是 type-0 / type-4 的节点才拉向缩放中心。
+	 * type-0、type-4 与 type-2、渠段一样，只留求解器里的速度。
+	 */
+	function retargetGravityToScaleCenter(mode) {
+		if (spatialActive) return;
+		var g = gObj();
+		if (!g || !g.layout || !g.layout.config) return;
+		if (!scaleCenter) captureInitialBBox(false);
+		if (!scaleCenter) return;
+		var c = g.layout.config;
+		var m = Number(c.centralGravity);
+		if (m > 0) c.__ocisCenterPull = m;
+		m = Number(c.__ocisCenterPull);
+		if (!(m > 0)) m = GRAPH_FORCE.centralGravity;
+		c.centralGravity = 0;
+		var graph = graphOf(g);
+		var vel = g.layout.velocities;
+		var pinned = g.layout.pinned;
+		if (!graph || !vel) return;
+		var cx = scaleCenter.x;
+		var cy = scaleCenter.y;
+		var dt = isFinite(c.timestep) && c.timestep > 0 ? c.timestep : 0.35;
+		var maxV = isFinite(c.maxVelocity) && c.maxVelocity > 0 ? c.maxVelocity : 0.06;
+		var damp = isFinite(c.damping) ? c.damping : 0.18;
+		graph.activeNodeIds().forEach(function (id) {
+			if (pinned && pinned.has(id)) return;
+			var node = graph.getNode(id);
+			if (keepsOwnInertia(node)) return;
+			if (!isShpAnchorNode(node) && !allowFreeForce(nodeTypeKey(node)) && !allowFreeForce('other')) return;
+			var x = graph.positions[id * 2];
+			var y = graph.positions[id * 2 + 1];
+			if (!isFinite(x) || !isFinite(y)) return;
+			var dx = cx - x;
+			var dy = cy - y;
+			var dist = Math.sqrt(dx * dx + dy * dy);
+			if (!(dist > 0.01)) return;
+			var fx = dx / dist * m;
+			var fy = dy / dist * m;
+			var i2 = id * 2;
+			if (mode === 'force') {
+				vel[i2] += fx * dt;
+				vel[i2 + 1] += fy * dt;
+			} else {
+				vel[i2] += -damp * vel[i2] * dt;
+				vel[i2 + 1] += -damp * vel[i2 + 1] * dt;
+				graph.positions[i2] += vel[i2] * dt;
+				graph.positions[i2 + 1] += vel[i2 + 1] * dt;
+			}
+			if (Math.abs(vel[i2]) > maxV) vel[i2] = vel[i2] > 0 ? maxV : -maxV;
+			if (Math.abs(vel[i2 + 1]) > maxV) vel[i2 + 1] = vel[i2 + 1] > 0 ? maxV : -maxV;
+		});
+		graph.dirtyNodes = true;
+		graph.dirtyEdges = true;
+	}
+
 	function writeScale(v, persist) {
 		if (!isFinite(v)) return readScale();
 		v = Math.round(Math.max(0.2, Math.min(5, v)) * 100) / 100;
@@ -1386,6 +1472,7 @@
 			var dy = tgt.y - y;
 			var dist = Math.sqrt(dx * dx + dy * dy);
 			var nx, ny;
+			var i2 = node.id * 2;
 			if (dist < 0.05) {
 				nx = tgt.x;
 				ny = tgt.y;
@@ -1393,13 +1480,13 @@
 				nx = x + dx * alpha;
 				ny = y + dy * alpha;
 			}
+			if (vel && !keepsOwnInertia(node)) {
+				vel[i2] = 0;
+				vel[i2 + 1] = 0;
+			}
 			sx += nx - x;
 			sy += ny - y;
 			writePos(graph, node.id, nx, ny);
-			if (vel) {
-				vel[node.id * 2] = 0;
-				vel[node.id * 2 + 1] = 0;
-			}
 			pinNodeId(g, node.id);
 			n += 1;
 		});
@@ -1429,6 +1516,7 @@
 			var node = graph.getNode(id);
 			if (!node) return;
 			if (isShpAnchorNode(node)) return;
+			if (!nodeMayBeDriven(node)) return;
 			if (stubParents[id] != null && !isCanalNode(node)) return;
 			writePos(graph, id, graph.positions[id * 2] + dx, graph.positions[id * 2 + 1] + dy);
 			if (vel) {
@@ -1590,6 +1678,9 @@
 			var srcShp = spatialActive && isShpAnchorNode(sNode);
 			var tgtShp = spatialActive && isShpAnchorNode(tNode);
 			if (srcShp && tgtShp) return;
+			var driveS = nodeMayBeDriven(sNode) && !keepsOwnInertia(sNode);
+			var driveT = nodeMayBeDriven(tNode) && !keepsOwnInertia(tNode);
+			if (!driveS && !driveT) return;
 			var ws = 0.5;
 			var wt = 0.5;
 			if (srcShp) {
@@ -1605,15 +1696,22 @@
 				ws = 0.15;
 				wt = 0.85;
 			}
+			if (!driveS) ws = 0;
+			if (!driveT) wt = 0;
+			if (!(ws > 0) && !(wt > 0)) return;
 			graph.positions[e.source * 2] = ps.x + ux * mag * ws;
 			graph.positions[e.source * 2 + 1] = ps.y + uy * mag * ws;
 			graph.positions[e.target * 2] = pt.x - ux * mag * wt;
 			graph.positions[e.target * 2 + 1] = pt.y - uy * mag * wt;
 			if (vel) {
-				vel[e.source * 2] *= 0.7;
-				vel[e.source * 2 + 1] *= 0.7;
-				vel[e.target * 2] *= 0.7;
-				vel[e.target * 2 + 1] *= 0.7;
+				if (!keepsOwnInertia(sNode)) {
+					vel[e.source * 2] *= 0.7;
+					vel[e.source * 2 + 1] *= 0.7;
+				}
+				if (!keepsOwnInertia(tNode)) {
+					vel[e.target * 2] *= 0.7;
+					vel[e.target * 2 + 1] *= 0.7;
+				}
 			}
 			n += 1;
 		});
@@ -1696,6 +1794,7 @@
 			var stubId = Number(stubIdStr);
 			var stub = graph.getNode(stubId);
 			if (!stub || isCanalNode(stub)) return;
+			if (!spatialActive && !nodeMayBeDriven(stub)) return;
 			if (forceTargets && forceTargets[nodeDisplayName(stub)]) return;
 			var attractId = resolveStubAttractId(g, graph, stubId, parentOf[stubId]);
 			var ax = graph.positions[attractId * 2];
@@ -1930,11 +2029,25 @@
 				}
 				disableGlobalSprings();
 				if (!freeOn) syncGpuSpringFromPositions();
+				if (!spatialActive) {
+					var pullCfg = layout.config;
+					if (pullCfg && Number(pullCfg.centralGravity) > 0) pullCfg.__ocisCenterPull = Number(pullCfg.centralGravity);
+					if (pullCfg) {
+						pullCfg.centralGravity = 0;
+						if (!freeOn) {
+							pullCfg.__ocisSavedG = pullCfg.gravitationalConstant;
+							pullCfg.gravitationalConstant = 0;
+						}
+					}
+				}
 				if (spatialActive) placeShpAnchors();
+				else retargetGravityToScaleCenter('force');
 				var ret = 0;
 				try {
 					ret = origTick();
 				} catch (err) {
+					if (!spatialActive) retargetGravityToScaleCenter('integrate');
+					restoreNonSpatialForce(layout);
 					freeForceSteps = FREE_FORCE_MAX_STEPS;
 					return 0;
 				}
@@ -1947,6 +2060,7 @@
 				else {
 					applyPerEdgeSprings();
 					applyStubAttraction();
+					restoreNonSpatialForce(layout);
 				}
 				return ret;
 			};

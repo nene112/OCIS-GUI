@@ -13,22 +13,29 @@
 		}
 	}
 
+	function sideHost() {
+		var host = document.getElementById('ocisTopoSide');
+		if (!host) {
+			host = document.createElement('div');
+			host.id = 'ocisTopoSide';
+			host.className = 'ocis-topo-side';
+			document.body.appendChild(host);
+		}
+		return host;
+	}
+
 	function ensureButton() {
-		var bar = document.querySelector('.toolbar');
-		if (!bar) return;
 		var btn = document.getElementById('ocisOptScheduleBtn');
 		if (!btn) {
 			btn = document.createElement('button');
 			btn.type = 'button';
 			btn.id = 'ocisOptScheduleBtn';
-			btn.className = 'btn ocis-opt-trigger';
 			btn.title = '打开与三维界面相同的优化调度窗口';
-			btn.innerHTML = '<i class="ph-cpu-bold"></i> <span>调度计算</span>';
+			btn.textContent = '调度计算';
 		}
-		if (btn.parentElement === bar) return;
-		var anchor = document.getElementById('ocisExportPng');
-		if (anchor && anchor.parentElement === bar) anchor.insertAdjacentElement('afterend', btn);
-		else bar.appendChild(btn);
+		btn.className = 'ocis-min-supply-chip ocis-layer-btn';
+		var host = sideHost();
+		if (btn.parentElement !== host) host.appendChild(btn);
 	}
 
 	var SUPPLY_KEY = 'ocisMinSupplySelection';
@@ -77,6 +84,62 @@
 		}
 	}
 
+	function setPressed(id, on) {
+		var btn = document.getElementById(id);
+		if (!btn) return;
+		btn.classList.toggle('is-open', !!on);
+		btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+	}
+
+	function playIn($dlg) {
+		var wrap = $dlg.dialog('widget');
+		wrap.removeData('ocisClosing');
+		wrap.removeClass('ocis-out');
+		wrap.removeClass('ocis-in');
+		if (wrap[0]) void wrap[0].offsetWidth;
+		wrap.addClass('ocis-in');
+	}
+
+	function hookDialog(selector, btnId) {
+		if (typeof jQuery === 'undefined') return;
+		var el = document.querySelector(selector);
+		if (!el || el.__ocisPop) return;
+		el.__ocisPop = true;
+		jQuery(el).on('dialogopen', function () {
+			setPressed(btnId, true);
+			playIn(jQuery(this));
+		});
+		jQuery(el).on('dialogbeforeclose', function () {
+			var $dlg = jQuery(this);
+			var wrap = $dlg.dialog('widget');
+			if (wrap.data('ocisClosing')) {
+				wrap.removeData('ocisClosing');
+				wrap.removeClass('ocis-in ocis-out');
+				return;
+			}
+			wrap.data('ocisClosing', 1);
+			setPressed(btnId, false);
+			wrap.removeClass('ocis-in').addClass('ocis-out');
+			setTimeout(function () { $dlg.dialog('close'); }, 230);
+			return false;
+		});
+		jQuery(el).on('dialogclose', function () { setPressed(btnId, false); });
+	}
+
+	function toggleDialog(selector, btnId, openFn) {
+		hookDialog(selector, btnId);
+		if (typeof jQuery !== 'undefined') {
+			var $dlg = jQuery(selector);
+			if ($dlg.data('ui-dialog') && $dlg.dialog('isOpen')) {
+				$dlg.dialog('close');
+				return;
+			}
+		}
+		openFn();
+	}
+
+	window.OcisSidePop = { toggle: toggleDialog, hook: hookDialog };
+
 	function openOptMilp() {
 		var name = caseFromUrl();
 		if (name) window.NVCurrentCaseName = name;
@@ -97,17 +160,17 @@
 
 	function boot() {
 		ensureButton();
-		var bar = document.querySelector('.toolbar');
-		if (bar && typeof MutationObserver === 'function') {
+		var host = document.getElementById('ocisTopoSide');
+		if (host && typeof MutationObserver === 'function') {
 			new MutationObserver(function () {
 				if (!document.getElementById('ocisOptScheduleBtn')) ensureButton();
-			}).observe(bar, { childList: true });
+			}).observe(host, { childList: true });
 		}
 		document.addEventListener('click', function (ev) {
 			var t = ev.target;
 			if (!t || !t.closest || !t.closest('#ocisOptScheduleBtn')) return;
 			ev.preventDefault();
-			openOptMilp();
+			toggleDialog('#optMilpDlg', 'ocisOptScheduleBtn', openOptMilp);
 		});
 	}
 

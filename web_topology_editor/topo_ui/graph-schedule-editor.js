@@ -111,35 +111,46 @@
 		});
 	}
 
-	function setOpen(on) {
-		state.open = !!on;
-		var dock = document.getElementById('ocisSchedLog');
-		var btn = document.getElementById('ocisSchedLogToggle');
-		if (dock) dock.classList.toggle('is-open', state.open);
-		if (btn) btn.setAttribute('aria-expanded', state.open ? 'true' : 'false');
-		if (state.open) {
-			setHint('点击闸门节点，添加一行');
-			load();
+	function ensureButton() {
+		var btn = document.getElementById('ocisSchedLog');
+		if (btn && btn.tagName !== 'BUTTON') {
+			btn.parentNode.removeChild(btn);
+			btn = null;
 		}
+		if (!btn) {
+			btn = document.createElement('button');
+			btn.type = 'button';
+			btn.id = 'ocisSchedLog';
+			btn.className = 'ocis-min-supply-chip ocis-layer-btn';
+			btn.textContent = '调度日志';
+			btn.title = '打开调度日志';
+			sideHost().appendChild(btn);
+		}
+		if (btn.__ocisToggle) return;
+		btn.__ocisToggle = true;
+		btn.addEventListener('click', function () {
+			ensureDlg();
+			if (window.OcisSidePop) {
+				window.OcisSidePop.toggle('#ocisSchedDlg', 'ocisSchedLog', function () {
+					jQuery('#ocisSchedDlg').dialog('open');
+				});
+				return;
+			}
+			jQuery('#ocisSchedDlg').dialog('open');
+		});
 	}
 
-	function ensureDock() {
-		if (document.getElementById('ocisSchedLog')) return;
-		var dock = document.createElement('div');
-		dock.id = 'ocisSchedLog';
-		dock.className = 'ocis-sched-log';
-		dock.innerHTML = '' +
-			'<button type="button" class="ocis-min-supply-chip ocis-layer-btn" id="ocisSchedLogToggle" aria-expanded="false">调度日志</button>' +
-			'<div class="ocis-sched-panel"><div class="ocis-sched-panel-inner">' +
+	function ensureDlg() {
+		if (document.getElementById('ocisSchedDlg')) return;
+		var dlg = document.createElement('div');
+		dlg.id = 'ocisSchedDlg';
+		dlg.className = 'ocis-sched-dlg';
+		dlg.innerHTML = '' +
 			'<p class="ocis-sched-hint" id="ocisSchedHint">点击闸门节点，添加一行</p>' +
 			'<div class="ocis-sched-scroll" id="ocisSchedTable"></div>' +
-			'<button type="button" class="ocis-sched-add" id="ocisSchedAddCol">加一列</button>' +
-			'</div></div>';
-		sideHost().appendChild(dock);
-		dock.querySelector('#ocisSchedLogToggle').addEventListener('click', function () {
-			setOpen(!state.open);
-		});
-		dock.querySelector('#ocisSchedAddCol').addEventListener('click', function () {
+			'<button type="button" class="ocis-sched-add" id="ocisSchedAddCol">加一列</button>';
+		document.body.appendChild(dlg);
+		dlg.querySelector('#ocisSchedAddCol').addEventListener('click', function () {
 			api('/api/schedule-editor/columns', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -148,9 +159,26 @@
 				setHint(err && err.message ? err.message : '加列失败');
 			});
 		});
-		dock.addEventListener('change', onEdit);
-		dock.addEventListener('click', onDockClick);
-		dock.addEventListener('pointerdown', onGripDown);
+		dlg.addEventListener('change', onEdit);
+		dlg.addEventListener('click', onDockClick);
+		dlg.addEventListener('pointerdown', onGripDown);
+		if (typeof jQuery === 'undefined') return;
+		jQuery(dlg).dialog({
+			title: '调度日志',
+			width: Math.min(720, Math.max(360, window.innerWidth - 40)),
+			modal: false,
+			autoOpen: false,
+			position: { my: 'left top', at: 'left+16 top+64', of: window, collision: 'fit' },
+			open: function () {
+				state.open = true;
+				setHint('点击闸门节点，添加一行');
+				load();
+			},
+			close: function () { state.open = false; },
+			buttons: {
+				'关闭': function () { jQuery(this).dialog('close'); }
+			}
+		});
 	}
 
 	function onGripDown(ev) {
@@ -350,7 +378,7 @@
 	}
 
 	function boot() {
-		ensureDock();
+		ensureButton();
 		state.caseName = caseName();
 		if (!bindCanvas()) {
 			var tries = 0;

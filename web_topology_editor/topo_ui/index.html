@@ -522,6 +522,24 @@
   .ocis-layer-dock{position:relative}
   button.ocis-layer-btn.ocis-min-supply-chip{
     padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer;
+    transition:background .22s ease,color .22s ease;
+  }
+  button.ocis-layer-btn.is-open{background:#5b4db8;color:#fff}
+  @keyframes ocisSideIn{
+    from{opacity:0;transform:translateY(-12px) scale(.98)}
+    to{opacity:1;transform:none}
+  }
+  @keyframes ocisSideOut{
+    from{opacity:1;transform:none}
+    to{opacity:0;transform:translateY(-8px) scale(.98)}
+  }
+  .ui-dialog.ocis-in{animation:ocisSideIn .32s cubic-bezier(.16,1,.3,1)}
+  .ui-dialog.ocis-out{animation:ocisSideOut .22s ease forwards}
+  .ocis-topo-side > .ocis-side-slot{
+    transition:transform .22s cubic-bezier(.16,1,.3,1);
+  }
+  .ocis-topo-side > .ocis-side-slot.is-dragging{
+    transition:none;z-index:3;position:relative;cursor:grabbing;
   }
   .ocis-layer-menu{
     margin-top:6px;min-width:220px;padding:8px 10px;border-radius:12px;
@@ -545,19 +563,8 @@
   }
   .ocis-net-count b,.ocis-net-count-mode{font-weight:600;color:#a5b4fc}
   .ocis-constraint-dlg{
-    position:fixed;top:108px;right:16px;z-index:50;
-    width:min(640px,calc(100vw - 32px));max-height:min(72vh,640px);
-    display:flex;flex-direction:column;
-    border-radius:16px;overflow:hidden;
-    background:rgba(255,255,255,.97);
-    border:1px solid var(--border,rgba(0,0,0,.12));
-    box-shadow:0 18px 40px -22px rgba(16,18,28,.55);
+    display:flex;flex-direction:column;gap:8px;
     font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;
-    color:var(--text,#1c1d27);
-  }
-  .ocis-constraint-dlg[hidden]{display:none}
-  body.dark .ocis-constraint-dlg{
-    color:#e8e8ef;background:rgba(28,29,38,.97);border-color:rgba(255,255,255,.12);
   }
   .ocis-constraint-head,.ocis-constraint-foot{
     display:flex;align-items:center;gap:8px;padding:10px 12px;
@@ -572,11 +579,14 @@
   .ocis-constraint-foot button:disabled{opacity:.45;cursor:default}
   .ocis-constraint-foot{flex-wrap:wrap}
   .ocis-constraint-foot span{flex:1 1 180px;font-size:12px;color:var(--text-dim,#666)}
-  .ocis-constraint-scroll{overflow:auto;border-top:1px solid var(--border,rgba(0,0,0,.08));border-bottom:1px solid var(--border,rgba(0,0,0,.08))}
+  .ocis-constraint-scroll{max-height:52vh;overflow:auto;border-top:1px solid var(--border,rgba(0,0,0,.08));border-bottom:1px solid var(--border,rgba(0,0,0,.08))}
   .ocis-constraint-table tbody tr.is-selected td{background:rgba(91,77,184,.16)}
   .ocis-constraint-band{
-    position:fixed;z-index:80;pointer-events:none;
+    position:fixed;z-index:14000;pointer-events:none;
     border:1px solid #5b4db8;background:rgba(91,77,184,.16);
+  }
+  .ocis-constraint-dlg .ocis-constraint-foot button{
+    background:#5b4db8 !important;color:#fff !important;border:none !important;border-radius:999px !important;width:auto !important;
   }
   .ocis-constraint-table{width:100%;border-collapse:collapse}
   .ocis-constraint-table th,.ocis-constraint-table td{
@@ -584,34 +594,12 @@
   }
   .ocis-constraint-table input{
     width:88px;padding:3px 6px;border-radius:8px;
-    border:1px solid var(--border,rgba(0,0,0,.16));font:inherit;background:#fff;color:inherit;
+    border:1px solid var(--border,rgba(0,0,0,.16));font:inherit;background:#fff;color:#1c1d27;
   }
   .ocis-constraint-table input.is-dirty{border-color:#5b4db8;background:#f4f1ff}
   body.dark .ocis-constraint-table input{background:#1c1d26;border-color:rgba(255,255,255,.16)}
-  .ocis-topo-side:has(.ocis-sched-log.is-open){max-width:min(720px,calc(100vw - 32px))}
-  .ocis-sched-log{display:flex;flex-direction:column;align-items:flex-end}
-  .ocis-sched-log.is-open > .ocis-layer-btn{background:#5b4db8;color:#fff}
-  .ocis-sched-panel{
-    display:grid;grid-template-rows:0fr;width:min(640px,calc(100vw - 32px));
-    opacity:0;transform:translateY(-8px) scale(.98);transform-origin:top right;
-    transition:grid-template-rows .46s cubic-bezier(.16,1.15,.32,1),opacity .28s ease,transform .46s cubic-bezier(.16,1.15,.32,1);
-    pointer-events:none;
-  }
-  .ocis-sched-log.is-open .ocis-sched-panel{
-    grid-template-rows:1fr;opacity:1;transform:none;pointer-events:auto;margin-top:8px;
-  }
-  .ocis-sched-panel-inner{
-    overflow:hidden;min-height:0;border-radius:16px;
-    background:transparent;border:0 solid transparent;box-shadow:none;
-    padding:0 12px;
-  }
-  .ocis-sched-log.is-open .ocis-sched-panel-inner{
-    padding:10px 12px 12px;background:rgba(255,255,255,.96);
-    border-width:1px;border-color:var(--border,rgba(0,0,0,.12));
-    box-shadow:0 18px 40px -22px rgba(16,18,28,.55);
-  }
-  body.dark .ocis-sched-log.is-open .ocis-sched-panel-inner{background:rgba(28,29,38,.96);border-color:rgba(255,255,255,.12);color:#e8e8ef}
-  .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:var(--text-dim,#666)}
+  .ocis-sched-dlg{font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif}
+  .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:#8b949e}
   .ocis-sched-scroll{max-height:46vh;overflow:auto}
   .ocis-sched-table{width:100%;border-collapse:collapse;font:13px/1.35 "Source Sans 3","Microsoft YaHei",sans-serif}
   .ocis-sched-table th,.ocis-sched-table td{
@@ -635,11 +623,13 @@
   .ocis-sched-table input:focus{border-color:#5b4db8;background:rgba(91,77,184,.06);outline:none}
   .ocis-sched-col{font-weight:650}
   .ocis-sched-x{
-    border:0;background:transparent;color:var(--text-muted,#888);cursor:pointer;font-size:14px;line-height:1;padding:0 4px;
+    border:0 !important;background:transparent !important;color:#8b949e !important;cursor:pointer;
+    font-size:14px;line-height:1;padding:0 4px !important;width:auto !important;margin:0 !important;
   }
   .ocis-sched-add{
-    margin-top:8px;border:0;border-radius:999px;cursor:pointer;padding:6px 12px;
-    background:#5b4db8;color:#fff;font:600 12px/1 "Source Sans 3","Microsoft YaHei",sans-serif;
+    margin-top:8px;border:0 !important;border-radius:999px !important;cursor:pointer;padding:6px 12px !important;
+    background:#5b4db8 !important;color:#fff !important;width:auto !important;
+    font:600 12px/1 "Source Sans 3","Microsoft YaHei",sans-serif;
   }
   .ocis-sched-empty{color:var(--text-muted,#888);white-space:normal}
   .ocis-sched-table tr.is-flash th{background:rgba(91,77,184,.16)}
@@ -653,6 +643,7 @@
 </head>
 <body>
   <!--OPT_MILP_DIALOGS-->
+  <!--DATA_ASSIM_DIALOG-->
   <div id="app">
     <!-- TOOLBAR -->
     <div class="toolbar" :class="{ light: !darkMode }">
@@ -2569,7 +2560,7 @@
   <script src="/canvas2d-fallback.js"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=41"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=51"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
   <script src="/topo_ui/graph-node-hovercard.js?v=13"></script>
   <script>
@@ -2611,17 +2602,21 @@
   })();
   </script>
   <link rel="stylesheet" href="/js/jquery-ui.min.css">
-  <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261118obs3">
+  <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261119dock1">
   <script src="/js/jquery-3.4.1.min.js"></script>
   <script src="/js/jquery-ui.min.js"></script>
   <script src="/js/echarts.min.js"></script>
   <script src="/js/nvChartTheme.js?v=20260923a"></script>
   <script src="/js/nvScheduleHeatmap.js?v=20261118year1"></script>
-  <script src="/js/nvOptMilp.js?v=20261118obs3"></script>
+  <script src="/js/nvDataAssimilation.js?v=20260923e"></script>
+  <script src="/js/nvDataAssimUi.js?v=20261119assim1"></script>
+  <script src="/js/nvOptMilp.js?v=20261119obs4"></script>
   <script src="/topo_ui/graph-min-supply.js?v=12"></script>
-  <script src="/topo_ui/graph-opt-schedule.js?v=18"></script>
-  <script src="/topo_ui/graph-schedule-editor.js?v=2"></script>
-  <script src="/topo_ui/graph-network-status.js?v=3"></script>
+  <script src="/topo_ui/graph-opt-schedule.js?v=21"></script>
+  <script src="/topo_ui/graph-data-assim.js?v=2"></script>
+  <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>
+  <script src="/topo_ui/graph-network-status.js?v=7"></script>
+  <script src="/topo_ui/graph-side-order.js?v=1"></script>
 
 </body>
 </html>

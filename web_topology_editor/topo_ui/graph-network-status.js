@@ -91,7 +91,14 @@
 		btn.textContent = '约束核对';
 		btn.title = '列出实测大于 maxFlow 的对象';
 		sideHost().appendChild(btn);
-		btn.addEventListener('click', function () { openDlg(); });
+		btn.addEventListener('click', function () {
+			ensureDlg();
+			if (window.OcisSidePop) {
+				window.OcisSidePop.toggle('#ocisConstraintDlg', 'ocisConstraintBtn', openDlg);
+				return;
+			}
+			openDlg();
+		});
 	}
 
 	function ensureDlg() {
@@ -99,12 +106,9 @@
 		var dlg = document.createElement('div');
 		dlg.id = 'ocisConstraintDlg';
 		dlg.className = 'ocis-constraint-dlg';
-		dlg.hidden = true;
 		dlg.innerHTML = '' +
 			'<div class="ocis-constraint-head">' +
-			'<strong>约束核对</strong>' +
 			'<span id="ocisConstraintStatus"></span>' +
-			'<button type="button" id="ocisConstraintClose">关闭</button>' +
 			'</div>' +
 			'<div class="ocis-constraint-scroll"><table class="ocis-constraint-table">' +
 			'<thead><tr><th>对象</th><th>时刻</th><th>实测</th><th>maxFlow</th><th>测站</th></tr></thead>' +
@@ -116,11 +120,26 @@
 			'<button type="button" id="ocisConstraintOk" disabled>确认</button>' +
 			'</div>';
 		document.body.appendChild(dlg);
-		dlg.querySelector('#ocisConstraintClose').addEventListener('click', closeDlg);
 		dlg.querySelector('#ocisConstraintOk').addEventListener('click', confirmEdits);
 		dlg.querySelector('#ocisConstraintUseObs').addEventListener('click', function () { applyBatch('maxFlow'); });
 		dlg.querySelector('#ocisConstraintUseFlow').addEventListener('click', function () { applyBatch('observed'); });
 		bindBoxSelect();
+		if (typeof jQuery === 'undefined') return;
+		jQuery(dlg).dialog({
+			title: '约束核对',
+			width: Math.min(680, Math.max(360, window.innerWidth - 40)),
+			modal: false,
+			autoOpen: false,
+			position: { my: 'right top', at: 'right-16 top+64', of: window, collision: 'fit' },
+			close: function () {
+				pending = Object.create(null);
+				clearSelection();
+				syncBatch();
+			},
+			buttons: {
+				'关闭': function () { jQuery(this).dialog('close'); }
+			}
+		});
 	}
 
 	function bindBoxSelect() {
@@ -241,18 +260,10 @@
 		btn.disabled = !Object.keys(pending).length || btn.getAttribute('data-busy') === '1';
 	}
 
-	function closeDlg() {
-		var dlg = document.getElementById('ocisConstraintDlg');
-		if (dlg) dlg.hidden = true;
-		pending = Object.create(null);
-		clearSelection();
-		syncBatch();
-	}
-
 	function openDlg() {
 		ensureDlg();
-		var dlg = document.getElementById('ocisConstraintDlg');
-		dlg.hidden = false;
+		if (typeof jQuery === 'undefined') return;
+		jQuery('#ocisConstraintDlg').dialog('open');
 		pending = Object.create(null);
 		syncOk();
 		loadGaps();
