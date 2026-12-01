@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -598,6 +598,38 @@
   }
   .ocis-constraint-table input.is-dirty{border-color:#5b4db8;background:#f4f1ff}
   body.dark .ocis-constraint-table input{background:#1c1d26;border-color:rgba(255,255,255,.16)}
+  /* ---------- 实测质量 ---------- */
+  .ocis-obsq-dlg input[type=date]{
+    padding:3px 6px;border-radius:8px;border:1px solid var(--border,rgba(0,0,0,.16));
+    font:inherit;background:#fff;color:#1c1d27;
+  }
+  body.dark .ocis-obsq-dlg input[type=date]{background:#1c1d26;border-color:rgba(255,255,255,.16);color:#e8e8ef}
+  .ocis-obsq-summary,.ocis-obsq-legend{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px}
+  .ocis-obsq-chip{
+    padding:2px 8px;border-radius:999px;font:12px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif;
+    background:rgba(91,77,184,.1);color:#4c3fa0;
+  }
+  body.dark .ocis-obsq-chip{background:rgba(129,140,248,.16);color:#c7d2fe}
+  .ocis-obsq-chip b{font-weight:650}
+  .ocis-obsq-grade{
+    display:inline-block;padding:1px 7px;border-radius:999px;font-weight:650;
+    font:12px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif;
+  }
+  .ocis-obsq-grade-A{background:rgba(34,197,94,.16);color:#15803d}
+  .ocis-obsq-grade-B{background:rgba(234,179,8,.18);color:#a16207}
+  .ocis-obsq-grade-C{background:rgba(239,68,68,.16);color:#b91c1c}
+  .ocis-obsq-grade-D{background:rgba(148,163,184,.2);color:#475569}
+  body.dark .ocis-obsq-grade-A{color:#86efac}
+  body.dark .ocis-obsq-grade-B{color:#fde047}
+  body.dark .ocis-obsq-grade-C{color:#fca5a5}
+  body.dark .ocis-obsq-grade-D{color:#cbd5e1}
+  .ocis-obsq-table td:first-child{width:52px}
+  .ocis-obsq-table td:last-child{white-space:normal;max-width:260px;color:var(--text-dim,#666)}
+  .ocis-obsq-table tbody tr{cursor:pointer}
+  .ocis-obsq-table tbody tr:hover td{background:rgba(91,77,184,.08)}
+  .ocis-obsq-foot label{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+  #ocisObsqHint{flex:1 1 160px;font-size:12px;color:var(--text-dim,#666)}
+  #ocisObsqHint.is-bad{color:#b42318}
   .ocis-sched-dlg{font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif}
   .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:#8b949e}
   .ocis-sched-scroll{max-height:46vh;overflow:auto}
@@ -2616,6 +2648,7 @@
   <script src="/topo_ui/graph-data-assim.js?v=2"></script>
   <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=2"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 
 </body>
