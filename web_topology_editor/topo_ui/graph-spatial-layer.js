@@ -2301,6 +2301,24 @@
 		// Keep tick wrap + stub clamp; only GIS hierarchy stops.
 	}
 
+	/** 远端排障上报（落到 server/logs/client-log.jsonl）。 */
+	function report(kind, extra) {
+		try {
+			if (typeof window.__ocisReport !== 'function') return;
+			var d = null;
+			try { d = window.__ocisSpatial && window.__ocisSpatial.diag ? window.__ocisSpatial.diag() : null; } catch (e) { d = null; }
+			var payload = {
+				kind: kind,
+				page: location.href,
+				build: (document.getElementById('ocisBuildStamp') || {}).textContent || '',
+				ua: navigator.userAgent,
+				diag: d
+			};
+			if (extra) Object.keys(extra).forEach(function (k) { payload[k] = extra[k]; });
+			window.__ocisReport(payload);
+		} catch (e) { /* ignore */ }
+	}
+
 	function startSpatialAttract() {
 		spatialActive = true;
 		var dur = readDuration();
@@ -2737,9 +2755,11 @@
 			});
 			var btn = document.getElementById('ocisSpatialLayout');
 			if (btn) btn.title = tip + '（再点一次停止吸引）';
+			report('spatial-start-ok', { tip: tip, targetCount: Object.keys(forceTargets || {}).length, matched: matched });
 		} catch (err) {
 			lastSpatialError = (err && err.message) ? err.message : String(err);
 			console.warn('spatial layout failed', err, lastShpUrl);
+			report('spatial-start-fail', { error: lastSpatialError, shpUrl: lastShpUrl });
 			stopSpatialAttract();
 			spatialToast('空间分布布局失败：' + lastSpatialError, true);
 			alert('空间分布布局失败：' + lastSpatialError);
@@ -2864,6 +2884,7 @@
 			if (t.closest('#ocisSpatialLayout')) {
 				ev.preventDefault();
 				ev.stopPropagation();
+				report('spatial-click', { beforeActive: spatialActive });
 				var fb = document.getElementById('fallback');
 				if (!gObj() && fb && fb.classList.contains('fallback-2d-on')) {
 					// Canvas 2D 回退时没有 GraphGPU 实例，空间分布无从施力；说清楚，别让人以为按钮坏了。

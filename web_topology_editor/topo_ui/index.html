@@ -712,7 +712,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261202-spatial66</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261202-spatial67</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2632,7 +2632,7 @@
   <script src="/canvas2d-fallback.js?v=7"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=66"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=67"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
   <script src="/topo_ui/graph-node-hovercard.js?v=13"></script>
   <script>
@@ -2676,6 +2676,45 @@
   <link rel="stylesheet" href="/js/jquery-ui.min.css">
   <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261119dock1">
   <script src="/js/jquery-3.4.1.min.js"></script>
+  <script>
+  /* 远端排障：把 JS 错误和手动诊断上报到 /api/client-log（落盘 server/logs/client-log.jsonl） */
+  (function ocisClientLog() {
+    function send(payload) {
+      try {
+        var body = JSON.stringify(payload);
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon('/api/client-log', new Blob([body], { type: 'application/json' }));
+        } else {
+          fetch('/api/client-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true });
+        }
+      } catch (e) { /* ignore */ }
+    }
+    window.__ocisReport = send;
+    window.addEventListener('error', function (ev) {
+      send({
+        kind: 'error',
+        message: String(ev.message || ''),
+        source: String(ev.filename || ''),
+        line: ev.lineno,
+        col: ev.colno,
+        stack: ev.error && ev.error.stack ? String(ev.error.stack).slice(0, 1500) : '',
+        page: location.href,
+        ua: navigator.userAgent,
+        build: (document.getElementById('ocisBuildStamp') || {}).textContent || ''
+      });
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      var r = ev && ev.reason;
+      send({
+        kind: 'rejection',
+        message: String((r && r.message) || r || ''),
+        stack: r && r.stack ? String(r.stack).slice(0, 1500) : '',
+        page: location.href,
+        ua: navigator.userAgent
+      });
+    });
+  })();
+  </script>
   <script src="/js/jquery-ui.min.js"></script>
   <script>
   /* 对话框允许拖出窗口边界：默认不限制，但只要有人设过 containment 就会「卡在界面边界」。 */
