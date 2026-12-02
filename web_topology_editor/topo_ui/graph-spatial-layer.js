@@ -16,6 +16,9 @@
 	var STUB_SNAP_KEY = 'ocisStubSnap';
 	var STUB_PULL_KEY = 'ocisStubPull';
 	var SPATIAL_REPULSE_KEY = 'ocisSpatialRepulse';
+	/** 运动时长（秒，0=一直吸到收敛）与「整体跟随 SHP 位移」开关。 */
+	var DURATION_KEY = 'ocisSpatialDuration';
+	var FOLLOW_ALL_KEY = 'ocisSpatialFollowAll';
 	// v2 键名：隔离旧版本（尤其 Chrome 里可能残留的 ocisShowShpLayer=0 关闭值），
 	// 新键无值即默认显示，避免按域名/浏览器隔离的 localStorage 造成两边表现不一致。
 	var SHOW_CENTER_KEY = 'ocisShowScaleCenterV2';
@@ -70,7 +73,9 @@
 	var deviceWatch = { attached: false, lostAt: '', reason: '' };
 	/** 布局 tick 计数：用来判断「tick 到底有没有在跑」——Mac 上曾出现 tick 被暂停/节流，吸引看似无效。 */
 	var tickStats = { count: 0, lastTickAt: 0, selfDriven: 0 };
-	var spatialDriveRaf = 0;	function watchDeviceLoss() {
+	var spatialDriveRaf = 0;
+	/** 设置里「运动时长」到点时间；0 = 不限制。 */
+	var spatialEndsAt = 0;	function watchDeviceLoss() {
 		if (deviceWatch.attached) return;
 		var g = gObj();
 		var dev = g && g.renderer && g.renderer.device;
@@ -155,6 +160,21 @@
 		var v = el ? Number(el.value) : Number(localStorage.getItem(ATTRACT_K_KEY));
 		if (!isFinite(v) || v <= 0) v = 1;
 		return Math.max(0.05, Math.min(5, v));
+	}
+
+	/** 运动时长（秒）。0 = 一直吸到收敛（老行为）。 */
+	function readDuration() {
+		var el = document.getElementById('ocisSpatialDuration');
+		var raw = el ? el.value : localStorage.getItem(DURATION_KEY);
+		var v = Number(raw);
+		if (!isFinite(v) || v < 0) v = 0;
+		return Math.min(3600, Math.round(v));
+	}
+
+	function readFollowAll() {
+		var el = document.getElementById('ocisSpatialFollowAll');
+		if (el) return !!el.checked;
+		try { return localStorage.getItem(FOLLOW_ALL_KEY) === '1'; } catch (e) { return false; }
 	}
 
 	function writeAttractK(v, persist) {
@@ -1541,6 +1561,12 @@
 			lastShpDelta = { x: 0, y: 0 };
 			return 0;
 		}
+		if (spatialEndsAt && Date.now() > spatialEndsAt) {
+			spatialEndsAt = 0;
+			stopSpatialAttract();
+			spatialToast('空间分布：已到设置的 ' + readDuration() + ' s，停止运动', false);
+			return 0;
+		}
 		var g = gObj();
 		var graph = graphOf(g);
 		if (!g || !graph) {
@@ -1599,6 +1625,10 @@
 	/** Everyone except SHP anchors follows the mean SHP move, then canals snap to ends. */
 	function applyFollowShp() {
 		if (!spatialActive) return 0;
+		// 默认关闭：原来这里每帧把「所有非锚点节点」按 SHP 平均位移整体平移，
+		// 闸门往外走时整张图跟着外移，闸门到位又一起停住——就是「没开自由力导却向中心外跑、几秒就停」。
+		// 打开后才恢复整体跟随（老行为）。
+		if (!readFollowAll()) return 0;
 		var dx = lastShpDelta.x;
 		var dy = lastShpDelta.y;
 		if (!isFinite(dx) || !isFinite(dy)) return 0;
@@ -2206,6 +2236,8 @@
 
 	function startSpatialAttract() {
 		spatialActive = true;
+		var dur = readDuration();
+		spatialEndsAt = dur > 0 ? (Date.now() + dur * 1000) : 0;
 		applyHierarchicalAttractors._warned = false;
 		disableGlobalSprings();
 		softenPhysicsForSpatial();
@@ -2941,6 +2973,7 @@
 				if (kindWrapEl.open) syncForceKindUi();
 			});
 		}
+		bindSpatialSettings();
 		[0, 200, 800].forEach(function (ms) {
 			setTimeout(function () {
 				syncForceKindUi();
@@ -2949,6 +2982,37 @@
 				applyStubAttraction();
 			}, ms);
 		});
+	}
+
+	/** 设置面板里的「运动时长」「整体跟随 SHP 位移」。面板是懒渲染的，用事件委托 + 出现时回填。 */
+	function bindSpatialSettings() {
+		document.addEventListener('change', function (ev) {
+			var t = ev.target;
+			if (!t || !t.id) return;
+			if (t.id === 'ocisSpatialDuration') {
+				var v = readDuration();
+				t.value = String(v);
+				try { localStorage.setItem(DURATION_KEY, String(v)); } catch (e) { /* ignore */ }
+			} else if (t.id === 'ocisSpatialFollowAll') {
+				try { localStorage.setItem(FOLLOW_ALL_KEY, t.checked ? '1' : '0'); } catch (e) { /* ignore */ }
+				if (spatialActive) applyHierarchicalAttractors();
+			}
+		});
+		var tries = 0;
+		var timer = setInterval(function () {
+			tries += 1;
+			var durEl = document.getElementById('ocisSpatialDuration');
+			var folEl = document.getElementById('ocisSpatialFollowAll');
+			if (durEl && !durEl.__ocisInit) {
+				durEl.value = String(readDuration());
+				durEl.__ocisInit = true;
+			}
+			if (folEl && !folEl.__ocisInit) {
+				folEl.checked = readFollowAll();
+				folEl.__ocisInit = true;
+			}
+			if ((durEl && folEl) || tries > 120) clearInterval(timer);
+		}, 500);
 	}
 
 	wireUi();
