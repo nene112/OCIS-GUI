@@ -216,7 +216,7 @@
 		}
 		// 最小供水网络高亮：青色虚线外圈，表示"本次按实测算出的供水范围"。
 		// 与等级着色无关，关掉「图上着色」也保留。
-		if (state.minSupply && state.minSupply.on && graph && graph.positions) {
+		if (state.minSupply && state.minSupply.on && graph && graph.positions && !window.OcisMinSupply) {
 			if (!state.nameToId || !Object.keys(state.nameToId).length) {
 				state.nameToId = rebuildNameMap(graph);
 			}
@@ -268,7 +268,10 @@
 		if (!caseN) { setStatus('先打开一个案例', true); return; }
 		if (state.minSupply && state.minSupply.on) {
 			state.minSupply = { on: false, nodes: Object.create(null) };
-			setStatus('已关闭最小供水网络高亮', false);
+			if (window.OcisMinSupply && typeof window.OcisMinSupply.clear === 'function') {
+				window.OcisMinSupply.clear();
+			}
+			setStatus('已关闭最小供水网络', false);
 			return;
 		}
 		var startEl = document.getElementById('ocisObsqStart');
@@ -286,11 +289,18 @@
 			if (!nodes.length) throw new Error('最小供水网络为空（实测目标没有落入渠池闭包）');
 			var set = Object.create(null);
 			nodes.forEach(function (n) { set[n] = true; });
-			state.minSupply = {
-				on: true,
-				nodes: set,
-				pools: (res.minSupply.poolSources || []).length
-			};
+			var pools = (res.minSupply.poolSources || []).slice();
+			state.minSupply = { on: true, nodes: set, pools: pools.length };
+			// 展示交给「最小供水网络」图层：同一套 keep 规则会同时过滤节点和边，
+			// 网络外的节点/边按图层选项隐藏（这里显式关掉「显示网络外」，即删掉没用的）。
+			var layer = window.OcisMinSupply;
+			if (layer && typeof layer.applyNetwork === 'function') {
+				layer.applyNetwork(
+					{ caseName: caseN, poolSources: pools, nodes: nodes },
+					{ summary: '实测最小供水网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点' }
+				);
+				if (typeof layer.setShowOutside === 'function') layer.setShowOutside(false);
+			}
 			// 同步给优化调度：同一网络直接跑 SLP，结果也只展示这个网络
 			try {
 				sessionStorage.setItem('ocisMinSupplySelection', JSON.stringify({

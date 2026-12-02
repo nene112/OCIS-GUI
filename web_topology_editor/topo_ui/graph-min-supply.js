@@ -557,6 +557,30 @@
 		return body;
 	}
 
+	/**
+	 * 直接套用一个「已经算好的」网络（节点名 + 渠池入口），不重新请求接口。
+	 * 实测质量检查用它把实测推导出的网络套到图层上：节点、边都按同一套 keep 规则过滤。
+	 */
+	function applyNetwork(sel, meta) {
+		meta = meta || {};
+		var caseName = String((sel && sel.caseName) || '').trim();
+		var nodes = ((sel && sel.nodes) || []).slice();
+		var pools = ((sel && sel.poolSources) || []).slice();
+		if (!nodes.length) throw new Error('没有可显示的节点');
+		apply(nodes);
+		state.selection = { caseName: caseName, poolSources: pools, nodes: nodes };
+		try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state.selection)); } catch (e) { /* ignore */ }
+		var label = meta.summary || ('最小供水网络 ' + pools.length + ' 渠段 / ' + nodes.length + ' 节点');
+		chip(label, !!meta.capacityInfeasible);
+		syncButton(true);
+		if (state.timer) clearInterval(state.timer);
+		state.timer = setInterval(paint, 800);
+		if (state.raf) cancelAnimationFrame(state.raf);
+		state.raf = requestAnimationFrame(loop);
+		notifyVisibility();
+		return { nodes: nodes.length, pools: pools.length };
+	}
+
 	function show(opts) {
 		opts = opts || {};
 		var params = new URLSearchParams(window.location.search);
@@ -647,6 +671,7 @@
 
 	window.OcisMinSupply = {
 		show: show,
+		applyNetwork: applyNetwork,
 		clear: clear,
 		toggle: toggle,
 		active: function () { return state.active; },
