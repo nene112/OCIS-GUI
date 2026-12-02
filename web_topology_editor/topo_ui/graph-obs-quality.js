@@ -311,7 +311,7 @@
 				}));
 			} catch (e) { /* ignore */ }
 			setStatus('最小供水网络：' + (res.minSupply.poolSources || []).length + ' 渠段 / ' + nodes.length +
-				' 节点（依据实测）', false);
+				' 节点（仅含有实测的分水口）', false);
 		}).catch(function (err) {
 			setStatus('最小供水网络计算失败：' + ((err && err.message) || err), true);
 		});
