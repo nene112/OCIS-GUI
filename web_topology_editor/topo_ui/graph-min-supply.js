@@ -430,12 +430,15 @@
 		dock.innerHTML = '' +
 			'<button type="button" class="ocis-min-supply-chip ocis-layer-btn" id="ocisLayerToggle" title="图层管理">图层</button>' +
 			'<div class="ocis-layer-menu" id="ocisLayerMenu" hidden>' +
+			'<div class="ocis-layer-title">显示</div>' +
 			'<label><input type="checkbox" data-layer="shp"> SHP</label>' +
-			'<label><input type="checkbox" data-layer="attract"> 显示吸引虚线</label>' +
-			'<label><input type="checkbox" data-layer="center"> 显示缩放中心</label>' +
-			'<button type="button" data-layer="resetCenter">重置缩放中心</button>' +
-			'<label><input type="checkbox" data-layer="minSupply"> 最小供水网络</label>' +
-			'<label><input type="checkbox" data-layer="outside"> 展示最小供水网络之外的网络</label>' +
+			'<label><input type="checkbox" data-layer="attract"> 吸引虚线</label>' +
+			'<label><input type="checkbox" data-layer="center"> 缩放中心</label>' +
+			'<div class="ocis-layer-sep"></div>' +
+			'<div class="ocis-layer-title">最小供水网络</div>' +
+			'<label><input type="checkbox" data-layer="minSupply"> 只看最小供水网络</label>' +
+			'<label><input type="checkbox" data-layer="outside"> 同时显示之外网络</label>' +
+			'<button type="button" class="ocis-layer-action" data-layer="resetCenter">重置中心</button>' +
 			'</div>';
 		sideHost().appendChild(dock);
 		dock.querySelector('#ocisLayerToggle').addEventListener('click', function () {
@@ -458,6 +461,7 @@
 			else if (key === 'minSupply') {
 				toggle({}).catch(function (err) {
 					chip(err && err.message ? err.message : '最小供水网络失败', true);
+					syncLayerChecks();
 				});
 			} else if (key === 'outside') setShowOutside(!!box.checked);
 		});
@@ -480,15 +484,9 @@
 		syncLayerChecks();
 	}
 
-	function show(opts) {
-		opts = opts || {};
-		var params = new URLSearchParams(window.location.search);
-		var caseName = String(opts.caseName || params.get('data') || window.__ocisCurrentCaseName || '').trim();
-		if (!caseName) return Promise.reject(new Error('请先打开工程'));
-		var file = String(opts.file || params.get('demand') || '').trim();
+	function fetchMinSupply(caseName, file) {
 		var url = '/api/opt-milp/min-supply?case=' + encodeURIComponent(caseName);
 		if (file) url += '&file=' + encodeURIComponent(file);
-		var seq = ++showSeq;
 		return fetch(url).then(function (res) {
 			return res.text().then(function (text) {
 				var body = {};
@@ -500,21 +498,86 @@
 				if (!res.ok || body.ok === false) throw new Error(body.error || ('HTTP ' + res.status));
 				return body;
 			});
-		}).then(function (body) {
+		});
+	}
+
+	/** 案例里名字像需水的 csv（用来在配置文件全 0 时换一个有正需水的）。 */
+	function isDemandFile(rel) {
+		return /demand[^\/]*\.csv$/i.test(String(rel || ''));
+	}
+
+	/**
+	 * 配置的需水文件全为 0 时（石津灌区就是 waterdemand_obs_td.csv 全 0），
+	 * 依次试案例里其它需水文件，返回第一个能选出网络的。
+	 */
+	function tryOtherDemandFiles(caseName, skipRel) {
+		function chain(list) {
+			if (!list.length) return Promise.resolve(null);
+			var rel = list.shift();
+			return fetchMinSupply(caseName, rel).then(function (body) {
+				if (body.selectedNodes && body.selectedNodes.length) {
+					return { file: rel, body: body };
+				}
+				return chain(list);
+			}).catch(function () { return chain(list); });
+		}
+		return fetch('/api/opt-milp/algorithms?case=' + encodeURIComponent(caseName), { cache: 'no-store' })
+			.then(function (res) { return res.json(); })
+			.then(function (data) {
+				var list = (data && data.files ? data.files : []).map(function (f) {
+					return f && (f.rel || f.name) || '';
+				}).filter(isDemandFile).filter(function (rel) {
+					if (!rel) return false;
+					if (!skipRel) return true;
+					return rel.replace(/^.*[\\/]/, '') !== String(skipRel).replace(/^.*[\\/]/, '');
+				});
+				// 测试用需水（*test*）放最后，免得选中一个明显超容量的样本
+				list.sort(function (a, b) {
+					var ta = /test/i.test(a) ? 1 : 0;
+					var tb = /test/i.test(b) ? 1 : 0;
+					return ta - tb;
+				});
+				return chain(list.slice(0, 5));
+			})
+			.catch(function () { return null; });
+	}
+
+	function finish(caseName, body, usedFile) {
+		apply(body.selectedNodes);
+		remember(caseName, body);
+		var label = body.summary || '最小供水网络';
+		if (usedFile) label += ' · ' + String(usedFile).replace(/^.*[\\/]/, '');
+		chip(label, !body.capacityFeasible);
+		syncButton(true);
+		if (state.timer) clearInterval(state.timer);
+		state.timer = setInterval(paint, 800);
+		if (state.raf) cancelAnimationFrame(state.raf);
+		state.raf = requestAnimationFrame(loop);
+		notifyVisibility();
+		return body;
+	}
+
+	function show(opts) {
+		opts = opts || {};
+		var params = new URLSearchParams(window.location.search);
+		var caseName = String(opts.caseName || params.get('data') || window.__ocisCurrentCaseName || '').trim();
+		if (!caseName) return Promise.reject(new Error('请先打开工程'));
+		var file = String(opts.file || params.get('demand') || '').trim();
+		var seq = ++showSeq;
+		return fetchMinSupply(caseName, file).then(function (body) {
 			if (seq !== showSeq) return body;
-			if (!body.selectedNodes || !body.selectedNodes.length) {
-				throw new Error(body.summary || '没有可显示的最小供水网络');
+			if (body.selectedNodes && body.selectedNodes.length) {
+				return finish(caseName, body, body.demandFile || file);
 			}
-			apply(body.selectedNodes);
-			remember(caseName, body);
-			chip(body.summary || '最小供水网络', !body.capacityFeasible);
-			syncButton(true);
-			if (state.timer) clearInterval(state.timer);
-			state.timer = setInterval(paint, 800);
-			if (state.raf) cancelAnimationFrame(state.raf);
-			state.raf = requestAnimationFrame(loop);
-			notifyVisibility();
-			return body;
+			// 配置的需水全 0：换案例里其它需水文件再试
+			return tryOtherDemandFiles(caseName, file || body.demandFile).then(function (alt) {
+				if (seq !== showSeq) return null;
+				if (!alt) {
+					throw new Error((body.summary || '没有可显示的最小供水网络') +
+						'（' + (body.demandFile || '需水文件') + ' 里没有正的需水，其它候选文件也没有）');
+				}
+				return finish(caseName, alt.body, alt.file);
+			});
 		});
 	}
 

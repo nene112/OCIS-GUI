@@ -115,13 +115,17 @@
 		var i;
 		var n = nodes.length;
 		if (!n) return;
-		for (var iter = 0; iter < 260; iter++) {
+		// 658 节点原来跑 260 轮 O(n²)，约 1.1 亿次距离计算，主线程会卡好几秒。
+		// 大图少跑几轮；再大就只做近邻采样。
+		var iter = n > 1200 ? 40 : (n > 400 ? 80 : 260);
+		var stride = n > 900 ? 2 : 1;
+		for (var it = 0; it < iter; it++) {
 			for (i = 0; i < n; i++) {
 				nodes[i].vx *= 0.62;
 				nodes[i].vy *= 0.62;
 			}
-			for (i = 0; i < n; i++) {
-				for (var j = i + 1; j < n; j++) {
+			for (i = 0; i < n; i += stride) {
+				for (var j = i + stride; j < n; j += stride) {
 					var dx = nodes[j].x - nodes[i].x;
 					var dy = nodes[j].y - nodes[i].y;
 					var d2 = dx * dx + dy * dy + 0.08;
@@ -787,8 +791,8 @@
 				boot();
 				return;
 			}
-			if (Date.now() - t0 > 8000) {
-				// WebGPU 有 API 但初始化失败：8 s 后仍无 window.g，就用 2D 兜底
+			if (Date.now() - t0 > 2500) {
+				// WebGPU 有 API 但迟迟没有 window.g：先上 2D，别让人对着空屏等 8 秒
 				clearInterval(timer);
 				showUnavailableHint();
 				boot();
