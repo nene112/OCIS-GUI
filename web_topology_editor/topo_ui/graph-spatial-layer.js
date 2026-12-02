@@ -77,7 +77,9 @@
 	/** 设置里「运动时长」到点时间；0 = 不限制。 */
 	var spatialEndsAt = 0;
 	/** 时长到点只暂停运动，不取消空间分布（手动开启后不允许自动关闭）。 */
-	var spatialPaused = false;	function watchDeviceLoss() {
+	var spatialPaused = false;
+	/** 分布起始时间：1.2 s 后开始钉住非自由节点。 */
+	var spatialStartedAt = 0;	function watchDeviceLoss() {
 		if (deviceWatch.attached) return;
 		var g = gObj();
 		var dev = g && g.renderer && g.renderer.device;
@@ -2258,7 +2260,10 @@
 					if (!freeForceEndsAt && !(ret > 0.0005)) freeForceSteps = FREE_FORCE_MAX_STEPS;
 				}
 				disableGlobalSprings();
-				if (spatialActive) applyHierarchicalAttractors();
+				if (spatialActive) {
+					applyHierarchicalAttractors();
+					freezeSettledNodes();
+				}
 				else {
 					applyPerEdgeSprings();
 					applyStubAttraction();
@@ -2279,7 +2284,10 @@
 				if (pacePrefs.extraSpring !== false) {
 					disableGlobalSprings();
 					if (!(freeForceTypes && freeForceTypes.size > 0)) syncGpuSpringFromPositions();
-					if (spatialActive) applyHierarchicalAttractors();
+					if (spatialActive) {
+					applyHierarchicalAttractors();
+					freezeSettledNodes();
+				}
 					else {
 						applyPerEdgeSprings();
 						applyStubAttraction();
@@ -2324,9 +2332,40 @@
 		} catch (e) { /* ignore */ }
 	}
 
+	/**
+	 * 分布稳定后把节点钉死，避免 GPU 斥力继续把它们推开（「固定一会儿又炸开」）。
+	 * 例外：没有 SHP 目标的 type-0/4（水源/节制）允许自由跑，会靠近渠段另一端；
+	 * 用户显式勾了自由力导的类型也放行。
+	 */
+	function freezeSettledNodes() {
+		if (!spatialActive || spatialPaused) return 0;
+		if (!spatialStartedAt || Date.now() - spatialStartedAt < 1200) return 0;
+		var g = gObj();
+		var graph = graphOf(g);
+		if (!g || !graph) return 0;
+		var vel = g.layout && g.layout.velocities;
+		var n = 0;
+		graph.activeNodeIds().forEach(function (id) {
+			var node = graph.getNode(id);
+			if (!node) return;
+			var name = nodeDisplayName(node);
+			if (forceTargets && name && forceTargets[name]) return; // 锚点由 placeShpAnchors 每帧写入并钉住
+			var sk = strengthKeyForNode(node);
+			if (sk === 'type-0' || sk === 'type-4') return; // 无 SHP 的水源/节制允许自由跑
+			if (allowFreeForce(sk)) return;
+			if (vel) {
+				vel[id * 2] = 0;
+				vel[id * 2 + 1] = 0;
+			}
+			pinNodeId(g, id);
+			n += 1;
+		});
+		return n;
+	}
 	function startSpatialAttract() {
 		spatialActive = true;
 		spatialPaused = false;
+		spatialStartedAt = Date.now();
 		// 自由力导会把勾选类型的节点从 SHP 吸引里排除（allowFreeForce 直接跳过），
 		// 它又是持久化的——用户上次开过就会让「空间分布」看起来完全无效。开空间分布时先关掉。
 		if (freeForceTypes && freeForceTypes.size > 0) {
@@ -2372,6 +2411,7 @@
 				} else {
 					placeShpAnchors();
 					applyHierarchicalAttractors();
+					freezeSettledNodes();
 				}
 				var graph = graphOf(gg);
 				if (graph) {
@@ -2987,7 +3027,10 @@
 				if (showAttractLayer) startPaintLoop();
 				hookAttractorTick();
 				applyStubAttraction();
-				if (spatialActive) applyHierarchicalAttractors();
+				if (spatialActive) {
+					applyHierarchicalAttractors();
+					freezeSettledNodes();
+				}
 				return;
 			}
 			if (inp.id === 'ocisPacePasses') {
@@ -3125,7 +3168,10 @@
 				}
 			} else if (t.id === 'ocisSpatialFollowAll') {
 				try { localStorage.setItem(FOLLOW_ALL_KEY, t.checked ? '1' : '0'); } catch (e) { /* ignore */ }
-				if (spatialActive) applyHierarchicalAttractors();
+				if (spatialActive) {
+					applyHierarchicalAttractors();
+					freezeSettledNodes();
+				}
 			}
 		});
 		var tries = 0;
