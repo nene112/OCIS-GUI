@@ -287,6 +287,7 @@
 						}));
 					} catch (e) { /* ignore */ }
 				}
+				state.lastRebuild = res;
 				var pv = res.preview || {};
 				var nGate = pv.columns ? pv.columns.length : (pv.nonZeroColumns || 0);
 				var nTime = pv.times ? pv.times.length : 0;
@@ -301,6 +302,58 @@
 				setStatus('边界重建失败：' + ((err && err.message) || err), true);
 			})
 			.then(done, done);
+	}
+
+	/** 结果预览：把最近一次边界重建的完整流量方案画出来（只画当前网络的节点）。 */
+	function previewRebuild() {
+		var last = state.lastRebuild;
+		if (!last || !last.preview || !last.preview.series || !last.preview.series.length) {
+			setStatus('还没有可预览的方案：先点「边界重建」', true);
+			return;
+		}
+		var pv = last.preview;
+		var old = document.getElementById('ocisObsqPreviewDlg');
+		if (old) old.remove();
+		var dlg = document.createElement('div');
+		dlg.id = 'ocisObsqPreviewDlg';
+		dlg.innerHTML = '<div id="ocisObsqPreviewChart" style="width:100%;height:100%"></div>';
+		document.body.appendChild(dlg);
+		if (typeof jQuery === 'undefined') return;
+		jQuery(dlg).dialog({
+			title: '边界重建方案预览 · ' + (pv.file || '') + ' · ' + (pv.series.length) + ' 条曲线',
+			width: Math.min(1200, window.innerWidth - 60),
+			height: Math.min(680, window.innerHeight - 80),
+			modal: false,
+			position: { my: 'center center', at: 'center center', of: window, collision: 'fit' },
+			buttons: { '关闭': function () { jQuery(this).dialog('close'); } },
+			close: function () { dlg.remove(); }
+		});
+		var chart = echarts.init(document.getElementById('ocisObsqPreviewChart'), null, { renderer: 'canvas' });
+		var labels = (pv.timeLabels && pv.timeLabels.length) ? pv.timeLabels : (pv.times || []).map(function (t) {
+			var h = Math.floor(t / 3600);
+			return h + 'h';
+		});
+		var series = pv.series.slice(0, 12).map(function (s) {
+			return {
+				name: s.name,
+				type: 'line',
+				showSymbol: false,
+				smooth: false,
+				lineStyle: { width: 1.6 },
+				data: s.values
+			};
+		});
+		chart.setOption({
+			backgroundColor: 'transparent',
+			tooltip: { trigger: 'axis' },
+			legend: { type: 'scroll', top: 0, textStyle: { fontSize: 11 } },
+			grid: { left: 48, right: 18, top: 34, bottom: 40 },
+			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 10 } },
+			yAxis: { type: 'value', name: 'm³/s', nameTextStyle: { fontSize: 11 }, axisLabel: { fontSize: 10 } },
+			dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6 }],
+			series: series
+		});
+		chart.resize();
 	}
 
 	/* ---------- dialog ---------- */
@@ -411,6 +464,8 @@
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
 			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
+			'<button type="button" id="ocisObsqNetMgrBtn" class="ocis-obsq-stylebtn" title="最小供水网络管理：选择当前网络">网络管理</button>' +
+			'<button type="button" id="ocisObsqPreviewBtn" class="ocis-obsq-stylebtn" title="预览边界重建的完整流量方案">结果预览</button>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
@@ -419,6 +474,14 @@
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
 			state.paint = !!ev.target.checked;
+		});
+		dlg.querySelector('#ocisObsqNetMgrBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			if (window.OcisMinSupplyManager) window.OcisMinSupplyManager.open();
+		});
+		dlg.querySelector('#ocisObsqPreviewBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			previewRebuild();
 		});
 		dlg.querySelector('#ocisObsqBoundaryBtn').addEventListener('click', function (ev) {
 			ev.stopPropagation();

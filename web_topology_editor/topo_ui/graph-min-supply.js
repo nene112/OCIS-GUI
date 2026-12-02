@@ -319,6 +319,21 @@
 		ctx.font = '12px "Source Sans 3","Microsoft YaHei",sans-serif';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'bottom';
+		// 激活时高亮：网络内节点加青色外圈（网络外灰色，两者一眼可分）
+		if (state.keep) {
+			ctx.strokeStyle = '#06b6d4';
+			ctx.lineWidth = 2;
+			Object.keys(state.keep).forEach(function (id) {
+				if (!state.keep[id]) return;
+				var i = Number(id);
+				if (!graph.positions) return;
+				var pt = worldToCss(g, graph.positions[i * 2], graph.positions[i * 2 + 1]);
+				if (!pt) return;
+				ctx.beginPath();
+				ctx.arc(pt[0], pt[1], 9, 0, Math.PI * 2);
+				ctx.stroke();
+			});
+		}
 		ctx.fillStyle = dark ? 'rgba(186,190,204,0.38)' : 'rgba(90,94,110,0.40)';
 		if (!state.showOutside) return;
 		state.labels.forEach(function (item) {
@@ -331,7 +346,7 @@
 	}
 
 	function loop() {
-		if (!state.active || !state.showOutside) {
+		if (!state.active) {
 			state.raf = 0;
 			return;
 		}
