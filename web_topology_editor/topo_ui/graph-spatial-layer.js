@@ -2223,10 +2223,17 @@
 				}
 				if (spatialActive) placeShpAnchors();
 				else retargetGravityToScaleCenter('force');
-				// 重合坐标会让 GraphGPU quadtree 递归爆栈，先错开再积分
-				if (spatialActive) {
-					var tickGraph = graphOf(gObj());
-					if (tickGraph) separateCoincidentNodes(tickGraph);
+				// 重合坐标会让 GraphGPU quadtree 递归爆栈，先错开再积分。每 10 帧一次且必须 try。
+				if (spatialActive && (tickStats.count % 10) === 0) {
+					try {
+						var tickGraph = graphOf(gObj());
+						if (tickGraph) separateCoincidentNodes(tickGraph);
+					} catch (eSep) {
+						if (!layout.__ocisSepErr) {
+							layout.__ocisSepErr = true;
+							console.warn('[topo-spatial] separateCoincidentNodes 失败（已忽略）：', eSep);
+						}
+					}
 				}
 				var ret = 0;
 				try {
@@ -2707,12 +2714,17 @@
 
 			var matched = countMatchedNodes();
 			var targetCount = Object.keys(forceTargets || {}).length;
-			spatialToast(
-				matched
-					? ('空间分布已开：命中 ' + matched + '/' + targetCount + ' 个目标')
-					: ('空间分布已开，但 0/' + targetCount + ' 命中：目标名与节点名对不上（见 __ocisSpatial.diag()）'),
-				!matched
-			);
+			if (!forceKindOn('shp')) {
+				// 最隐蔽的「完全失效」：力导类型里 SHP 吸引被关掉了（勾选状态会存 localStorage）
+				spatialToast('空间分布已开，但「力导类型 → SHP 吸引」未勾选：不会移动任何节点', true);
+			} else {
+				spatialToast(
+					matched
+						? ('空间分布已开：命中 ' + matched + '/' + targetCount + ' 个目标')
+						: ('空间分布已开，但 0/' + targetCount + ' 命中：目标名与节点名对不上（见 __ocisSpatial.diag()）'),
+					!matched
+				);
+			}
 			var tip =
 				'层级吸引中：SHP→节制→渠段→内边界 · 闸 ' + Object.keys(forceTargets || {}).length +
 				' · type4=' + typed +
@@ -3133,6 +3145,7 @@
 				tickAgeMs: tickStats.lastTickAt ? (Date.now() - tickStats.lastTickAt) : null,
 				selfDriven: tickStats.selfDriven,
 				durationSec: readDuration(),
+				forceKinds: { shp: forceKindOn('shp'), canal: forceKindOn('canal'), stub: forceKindOn('stub') },
 				spatialEndsInMs: spatialEndsAt ? Math.max(0, spatialEndsAt - Date.now()) : null,
 				freeForceOn: !!(freeForceTypes && freeForceTypes.size > 0),
 				freeForceSteps: freeForceSteps,
