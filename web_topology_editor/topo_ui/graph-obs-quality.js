@@ -16,6 +16,8 @@
 		D: 'rgba(148, 163, 184, 0.55)'
 	};
 	var GRADE_LABEL = { A: '优', B: '良', C: '差', D: '无' };
+	var FLOW_COLOR = '#5470c6';
+	var LEVEL_COLOR = '#ee6666';
 	var OVERLAY_ID = 'topo-obs-quality-overlay';
 	var PAD = 2.2;
 
@@ -321,13 +323,16 @@
 		var lines = [];
 		var names = [];
 		series.forEach(function (s) {
-			names.push(s.label);
+			var label = s.label + (s.unit ? ' (' + s.unit + ')' : '');
+			var color = s.metric === 'flow' ? FLOW_COLOR : LEVEL_COLOR;
+			names.push(label);
 			lines.push({
-				name: s.label + (s.unit ? ' (' + s.unit + ')' : ''),
+				name: label,
 				type: 'line',
 				showSymbol: false,
 				sampling: 'lttb',
-				lineStyle: { width: 1.2 },
+				lineStyle: { width: 1.2, color: color },
+				itemStyle: { color: color },
 				connectNulls: false,
 				yAxisIndex: s.metric === 'flow' ? 0 : 1,
 				data: s.points.map(function (p) { return [p[0], p[1]]; })
@@ -336,7 +341,17 @@
 		return {
 			animation: false,
 			backgroundColor: 'transparent',
-			grid: { left: 52, right: 56, top: 14, bottom: 26 },
+			grid: { left: 52, right: 56, top: 28, bottom: 26 },
+			legend: {
+				show: true,
+				top: 0,
+				right: 6,
+				itemWidth: 14,
+				itemHeight: 8,
+				itemGap: 12,
+				data: names,
+				textStyle: { color: axis, fontSize: 11 }
+			},
 			tooltip: {
 				trigger: 'axis',
 				axisPointer: { type: 'cross' },
@@ -353,7 +368,6 @@
 					return out;
 				}
 			},
-			legend: { show: false, data: names },
 			xAxis: {
 				type: 'time',
 				axisLine: { lineStyle: { color: split } },
