@@ -68,7 +68,9 @@
 		paint: true,
 		showMissing: false,
 		ready: false,
-		frame: 0
+		frame: 0,
+		// 最小供水网络高亮：由实测数据算出的节点集合（模拟量名 → true）
+		minSupply: { on: false, nodes: Object.create(null) }
 	};
 
 	var overlay = null;
@@ -212,6 +214,29 @@
 			}
 			state.drawn = n;
 		}
+		// 最小供水网络高亮：青色虚线外圈，表示"本次按实测算出的供水范围"。
+		// 与等级着色无关，关掉「图上着色」也保留。
+		if (state.minSupply && state.minSupply.on && graph && graph.positions) {
+			if (!state.nameToId || !Object.keys(state.nameToId).length) {
+				state.nameToId = rebuildNameMap(graph);
+			}
+			var posM = graph.positions;
+			var rM = nodeRadius(g);
+			Object.keys(state.minSupply.nodes).forEach(function (nm) {
+				var idM = state.nameToId[nm];
+				if (idM == null) return;
+				var pM = worldToCss(g, posM[idM * 2], posM[idM * 2 + 1]);
+				ctx.save();
+				ctx.setLineDash([4, 3]);
+				ctx.beginPath();
+				ctx.arc(pM[0], pM[1], rM * 1.45, 0, Math.PI * 2);
+				ctx.strokeStyle = '#06b6d4';
+				ctx.lineWidth = 2;
+				ctx.stroke();
+				ctx.restore();
+			});
+		}
+
 		drawFlash(g, graph);
 		raf = requestAnimationFrame(paint);
 	}
@@ -237,6 +262,50 @@
 		if (btn.parentElement !== host) host.appendChild(btn);
 	}
 
+	/** 按实测数据算最小供水网络（服务端 prebuild dryRun），并高亮图层。 */
+	function computeMinSupply() {
+		var caseN = caseName();
+		if (!caseN) { setStatus('先打开一个案例', true); return; }
+		if (state.minSupply && state.minSupply.on) {
+			state.minSupply = { on: false, nodes: Object.create(null) };
+			setStatus('已关闭最小供水网络高亮', false);
+			return;
+		}
+		var startEl = document.getElementById('ocisObsqStart');
+		var endEl = document.getElementById('ocisObsqEnd');
+		var start = startEl && startEl.value ? startEl.value + ' 00:00:00' : '';
+		var end = endEl && endEl.value ? endEl.value + ' 23:59:59' : '';
+		setStatus('正在按实测数据计算最小供水网络…', false);
+		fetch('/api/opt-milp/prebuild-boundary', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ case: caseN, start: start, end: end, stepSec: 3600, dryRun: true })
+		}).then(function (r) { return r.json(); }).then(function (res) {
+			if (!res || res.ok === false) throw new Error((res && res.error) || '计算失败');
+			var nodes = (res.minSupply && res.minSupply.nodes) || [];
+			if (!nodes.length) throw new Error('最小供水网络为空（实测目标没有落入渠池闭包）');
+			var set = Object.create(null);
+			nodes.forEach(function (n) { set[n] = true; });
+			state.minSupply = {
+				on: true,
+				nodes: set,
+				pools: (res.minSupply.poolSources || []).length
+			};
+			// 同步给优化调度：同一网络直接跑 SLP，结果也只展示这个网络
+			try {
+				sessionStorage.setItem('ocisMinSupplySelection', JSON.stringify({
+					caseName: caseN,
+					pools: res.minSupply.poolSources || [],
+					poolSources: res.minSupply.poolSources || [],
+					nodes: nodes
+				}));
+			} catch (e) { /* ignore */ }
+			setStatus('最小供水网络：' + (res.minSupply.poolSources || []).length + ' 渠段 / ' + nodes.length +
+				' 节点（依据实测）', false);
+		}).catch(function (err) {
+			setStatus('最小供水网络计算失败：' + ((err && err.message) || err), true);
+		});
+	}
 	function ensureDlg() {
 		if (document.getElementById('ocisObsQualityDlg')) return;
 		var dlg = document.createElement('div');
@@ -268,6 +337,7 @@
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
+			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
@@ -276,6 +346,10 @@
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
 			state.paint = !!ev.target.checked;
+		});
+		dlg.querySelector('#ocisObsqMinSupplyBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			computeMinSupply();
 		});
 		dlg.querySelector('#ocisObsqStyleBtn').addEventListener('click', function (ev) {
 			ev.stopPropagation();
