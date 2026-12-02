@@ -171,5 +171,32 @@
 		load(dlg);
 	}
 
+	/** 右侧工具栏按钮（与「图层」同级）：打开网络管理。 */
+	function ensureButton() {
+		var host = document.getElementById('ocisTopoSide');
+		if (!host) {
+			host = document.createElement('div');
+			host.id = 'ocisTopoSide';
+			host.className = 'ocis-topo-side';
+			document.body.appendChild(host);
+		}
+		var btn = document.getElementById('ocisMinSupplyManagerBtn');
+		if (!btn) {
+			btn = document.createElement('button');
+			btn.type = 'button';
+			btn.id = 'ocisMinSupplyManagerBtn';
+			btn.title = '最小供水网络管理：选择当前网络（图层 / 优化调度 / 边界重建共用）';
+			btn.textContent = '网络管理';
+			btn.className = 'ocis-min-supply-chip ocis-layer-btn';
+			btn.addEventListener('click', function () { open(); });
+		}
+		if (btn.parentElement !== host) host.appendChild(btn);
+	}
+
+	function boot() { ensureButton(); }
+
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+	else boot();
+
 	window.OcisMinSupplyManager = { open: open };
 })();

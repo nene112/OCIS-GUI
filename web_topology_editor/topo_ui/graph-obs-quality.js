@@ -288,6 +288,21 @@
 					} catch (e) { /* ignore */ }
 				}
 				state.lastRebuild = res;
+				// 结果文件：优先 result_opt 里带标记的那份，其次 opt_milp/action_3.csv
+				// 预览走优化调度的 previewPlan（热图），它读的是**宽表** action_3.csv；
+				// action_3_td.csv 是 tidy 三列，热图组件不认，所以必须先挑宽表。
+				var relFile = '';
+				var files = (res.job && res.job.files) || [];
+				for (var fi = 0; fi < files.length; ++fi) {
+					if (/action_3\.csv$/i.test(String(files[fi]))) { relFile = String(files[fi]); break; }
+				}
+				if (!relFile) {
+					for (var fj = 0; fj < files.length; ++fj) {
+						if (/action(_3)?(_td)?\.csv$/i.test(String(files[fj]))) { relFile = String(files[fj]); break; }
+					}
+				}
+				if (!relFile && res.preview && res.preview.file) relFile = 'opt_milp/' + res.preview.file;
+				state.lastRebuildFile = relFile;
 				var pv = res.preview || {};
 				var nGate = pv.columns ? pv.columns.length : (pv.nonZeroColumns || 0);
 				var nTime = pv.times ? pv.times.length : 0;
@@ -305,57 +320,20 @@
 	}
 
 	/** 结果预览：把最近一次边界重建的完整流量方案画出来（只画当前网络的节点）。 */
+	/** 结果预览：直接复用「优化调度」的预览（previewPlan → 热图 + 满足度），与那边完全一致。 */
 	function previewRebuild() {
-		var last = state.lastRebuild;
-		if (!last || !last.preview || !last.preview.series || !last.preview.series.length) {
+		var rel = state.lastRebuildFile || '';
+		if (!rel) {
 			setStatus('还没有可预览的方案：先点「边界重建」', true);
 			return;
 		}
-		var pv = last.preview;
-		var old = document.getElementById('ocisObsqPreviewDlg');
-		if (old) old.remove();
-		var dlg = document.createElement('div');
-		dlg.id = 'ocisObsqPreviewDlg';
-		dlg.innerHTML = '<div id="ocisObsqPreviewChart" style="width:100%;height:100%"></div>';
-		document.body.appendChild(dlg);
-		if (typeof jQuery === 'undefined') return;
-		jQuery(dlg).dialog({
-			title: '边界重建方案预览 · ' + (pv.file || '') + ' · ' + (pv.series.length) + ' 条曲线',
-			width: Math.min(1200, window.innerWidth - 60),
-			height: Math.min(680, window.innerHeight - 80),
-			modal: false,
-			position: { my: 'center center', at: 'center center', of: window, collision: 'fit' },
-			buttons: { '关闭': function () { jQuery(this).dialog('close'); } },
-			close: function () { dlg.remove(); }
-		});
-		var chart = echarts.init(document.getElementById('ocisObsqPreviewChart'), null, { renderer: 'canvas' });
-		var labels = (pv.timeLabels && pv.timeLabels.length) ? pv.timeLabels : (pv.times || []).map(function (t) {
-			var h = Math.floor(t / 3600);
-			return h + 'h';
-		});
-		var series = pv.series.slice(0, 12).map(function (s) {
-			return {
-				name: s.name,
-				type: 'line',
-				showSymbol: false,
-				smooth: false,
-				lineStyle: { width: 1.6 },
-				data: s.values
-			};
-		});
-		chart.setOption({
-			backgroundColor: 'transparent',
-			tooltip: { trigger: 'axis' },
-			legend: { type: 'scroll', top: 0, textStyle: { fontSize: 11 } },
-			grid: { left: 48, right: 18, top: 34, bottom: 40 },
-			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 10 } },
-			yAxis: { type: 'value', name: 'm³/s', nameTextStyle: { fontSize: 11 }, axisLabel: { fontSize: 10 } },
-			dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6 }],
-			series: series
-		});
-		chart.resize();
+		if (window.NVOptMilp && typeof window.NVOptMilp.previewPlan === 'function') {
+			window.NVOptMilp.previewPlan(caseName(), rel, '边界重建结果 · ' + rel.split('/').pop());
+			setStatus('打开结果预览：' + rel, false);
+			return;
+		}
+		setStatus('预览组件未加载（nvOptMilp）', true);
 	}
-
 	/* ---------- dialog ---------- */
 
 	function fmtDate(d) {
