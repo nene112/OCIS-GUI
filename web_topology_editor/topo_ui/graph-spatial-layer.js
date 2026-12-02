@@ -1076,6 +1076,9 @@
 	/** Original GraphGPU stops at 1000 steps. The keep-alive otherwise ticks forever. */
 	var freeForceSteps = 0;
 	var FREE_FORCE_MAX_STEPS = 1000;
+	/** 设了「运动时长」时，自由力导按时间停（不再受 1000 步 / 收敛即停限制）。 */
+	var freeForceEndsAt = 0;
+	var freeForceNotified = false;
 	var PACE_KEY = 'ocisTopoPace';
 	var pacePrefs = { mode: 'auto', targetFps: 60, theta: 0.3, extraSpring: true };
 
@@ -1556,6 +1559,38 @@
 	 * SHP is the root constraint. Write matched 节制/水源 onto mapped GIS after (and
 	 * before) GPU tick — otherwise origTick restores force-layout positions.
 	 */
+	/**
+	 * 把坐标完全重合的节点错开一点。
+	 * 空间分布会把多个闸吸到同一个 SHP 点，GraphGPU 的 quadtree 遇到重合点会无限递归
+	 * （RangeError: Maximum call stack size exceeded），tick 抛错后自由力导直接“停”。
+	 */
+	function separateCoincidentNodes(graph) {
+		if (!graph || typeof graph.activeNodeIds !== 'function' || !graph.positions) return 0;
+		var seen = Object.create(null);
+		var moved = 0;
+		graph.activeNodeIds().forEach(function (id) {
+			var x = Number(graph.positions[id * 2]);
+			var y = Number(graph.positions[id * 2 + 1]);
+			if (!isFinite(x) || !isFinite(y)) {
+				writePos(graph, id, isFinite(x) ? x : 0, isFinite(y) ? y : 0);
+				moved += 1;
+				return;
+			}
+			var key = Math.round(x * 1000) + ':' + Math.round(y * 1000);
+			var seenCount = seen[key] || 0;
+			seen[key] = seenCount + 1;
+			if (!seenCount) return;
+			var eps = 0.0015 * seenCount;
+			writePos(graph, id, x + (Math.random() - 0.5) * eps, y + (Math.random() - 0.5) * eps);
+			moved += 1;
+		});
+		if (moved) {
+			graph.dirtyNodes = true;
+			graph.dirtyEdges = true;
+		}
+		return moved;
+	}
+
 	function placeShpAnchors() {
 		if (!spatialActive || !forceKindOn('shp')) {
 			lastShpDelta = { x: 0, y: 0 };
@@ -2151,12 +2186,27 @@
 				tickStats.count += 1;
 				tickStats.lastTickAt = Date.now();
 				var freeOn = freeForceTypes && freeForceTypes.size > 0;
-				if (freeOn && freeForceSteps >= FREE_FORCE_MAX_STEPS) {
-					if (spatialActive) {
-						placeShpAnchors();
-						applyHierarchicalAttractors();
+				if (freeOn) {
+					// 有「运动时长」就按时间停；没设才用原来的 1000 步上限
+					var freeExpired = freeForceEndsAt
+						? Date.now() > freeForceEndsAt
+						: freeForceSteps >= FREE_FORCE_MAX_STEPS;
+					if (freeExpired) {
+						if (!freeForceNotified) {
+							freeForceNotified = true;
+							spatialToast(freeForceEndsAt
+								? ('自由力导：已到设置的 ' + readDuration() + ' s，停止运动')
+								: '自由力导：已收敛（1000 步），停止运动', false);
+						}
+						if (spatialActive) {
+							placeShpAnchors();
+							applyHierarchicalAttractors();
+						}
+						return 0;
 					}
-					return 0;
+					// 时间模式：保证布局循环一直在跑（力导暂停或被节流时，自由力导看着像“停了”）
+					if (layout.animated !== true) layout.animated = true;
+					if (!layout.running && typeof layout.start === 'function') layout.start();
 				}
 				disableGlobalSprings();
 				if (!freeOn) syncGpuSpringFromPositions();
@@ -2173,10 +2223,16 @@
 				}
 				if (spatialActive) placeShpAnchors();
 				else retargetGravityToScaleCenter('force');
+				// 重合坐标会让 GraphGPU quadtree 递归爆栈，先错开再积分
+				if (spatialActive) separateCoincidentNodes(graph);
 				var ret = 0;
 				try {
 					ret = origTick();
 				} catch (err) {
+					if (!layout.__ocisTickErrLogged) {
+						layout.__ocisTickErrLogged = true;
+						console.error('[topo-spatial] layout.tick 抛错，自由力导/吸引会停：', err);
+					}
 					if (!spatialActive) retargetGravityToScaleCenter('integrate');
 					restoreNonSpatialForce(layout);
 					freeForceSteps = FREE_FORCE_MAX_STEPS;
@@ -2184,7 +2240,8 @@
 				}
 				if (freeOn) {
 					freeForceSteps += 1;
-					if (!(ret > 0.0005)) freeForceSteps = FREE_FORCE_MAX_STEPS;
+					// 时间模式不因为「这帧没怎么动」提前停，否则大图一稳定就停、设的时长白设
+					if (!freeForceEndsAt && !(ret > 0.0005)) freeForceSteps = FREE_FORCE_MAX_STEPS;
 				}
 				disableGlobalSprings();
 				if (spatialActive) applyHierarchicalAttractors();
@@ -2263,15 +2320,20 @@
 			spatialDriveRaf = 0;
 			if (!spatialActive) return;
 			if (Date.now() - (tickStats.lastTickAt || 0) > 400) {
-				placeShpAnchors();
-				applyHierarchicalAttractors();
-				var g = gObj();
-				var graph = graphOf(g);
+				var gg = gObj();
+				if (freeForceTypes && freeForceTypes.size > 0 && gg && gg.layout && typeof gg.layout.tick === 'function') {
+					// 布局循环没在跑时自由力导也没有积分；这里手动推一拍（tick 恢复后本分支自动失效）
+					try { gg.layout.tick(); } catch (e) { /* 下一帧再看 */ }
+				} else {
+					placeShpAnchors();
+					applyHierarchicalAttractors();
+				}
+				var graph = graphOf(gg);
 				if (graph) {
 					graph.dirtyNodes = true;
 					graph.dirtyEdges = true;
 				}
-				if (g && typeof g.markDirty === 'function') g.markDirty();
+				if (gg && typeof gg.markDirty === 'function') gg.markDirty();
 				tickStats.selfDriven += 1;
 			}
 			spatialDriveRaf = requestAnimationFrame(loop);
@@ -2891,6 +2953,9 @@
 			else freeForceTypes.delete(key);
 			persistFreeForceTypes();
 			freeForceSteps = 0;
+			var durSec = readDuration();
+			freeForceEndsAt = (freeForceTypes.size > 0 && durSec > 0) ? (Date.now() + durSec * 1000) : 0;
+			freeForceNotified = false;
 			if (!freeForceTypes.size) freeSpringLength = 0;
 			if (spatialActive) {
 				unpinAllNodes();
@@ -2993,6 +3058,18 @@
 				var v = readDuration();
 				t.value = String(v);
 				try { localStorage.setItem(DURATION_KEY, String(v)); } catch (e) { /* ignore */ }
+				// 运行中改时长：按新值重算剩余时间，否则本次运动仍按旧时长停
+				if (v > 0) {
+					if (spatialActive) spatialEndsAt = Date.now() + v * 1000;
+					if (freeForceTypes && freeForceTypes.size > 0) {
+						freeForceEndsAt = Date.now() + v * 1000;
+						freeForceNotified = false;
+					}
+				} else {
+					spatialEndsAt = 0;
+					freeForceEndsAt = 0;
+					freeForceNotified = false;
+				}
 			} else if (t.id === 'ocisSpatialFollowAll') {
 				try { localStorage.setItem(FOLLOW_ALL_KEY, t.checked ? '1' : '0'); } catch (e) { /* ignore */ }
 				if (spatialActive) applyHierarchicalAttractors();
@@ -3052,6 +3129,11 @@
 				ticks: tickStats.count,
 				tickAgeMs: tickStats.lastTickAt ? (Date.now() - tickStats.lastTickAt) : null,
 				selfDriven: tickStats.selfDriven,
+				durationSec: readDuration(),
+				spatialEndsInMs: spatialEndsAt ? Math.max(0, spatialEndsAt - Date.now()) : null,
+				freeForceOn: !!(freeForceTypes && freeForceTypes.size > 0),
+				freeForceSteps: freeForceSteps,
+				freeForceEndsInMs: freeForceEndsAt ? Math.max(0, freeForceEndsAt - Date.now()) : null,
 				mappedShp: mappedShp ? mappedShp.length : 0,
 				rawShpAll: rawShpAll ? rawShpAll.length : 0,
 				rawGateGis: rawGateGis ? Object.keys(rawGateGis).length : 0,
