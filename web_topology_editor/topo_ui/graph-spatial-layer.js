@@ -2665,6 +2665,12 @@
 			if (t.closest('#ocisSpatialLayout')) {
 				ev.preventDefault();
 				ev.stopPropagation();
+				var fb = document.getElementById('fallback');
+				if (!gObj() && fb && fb.classList.contains('fallback-2d-on')) {
+					// Canvas 2D 回退时没有 GraphGPU 实例，空间分布无从施力；说清楚，别让人以为按钮坏了。
+					spatialToast('当前是 Canvas 2D 回退（没有 WebGPU），空间分布需要 WebGPU：请用 Chrome/Edge 打开 HTTPS 地址', true);
+					return;
+				}
 				runSpatial();
 				return;
 			}
