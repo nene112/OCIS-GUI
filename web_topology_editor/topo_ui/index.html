@@ -630,6 +630,18 @@
   .ocis-obsq-foot label{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
   #ocisObsqHint{flex:1 1 160px;font-size:12px;color:var(--text-dim,#666)}
   #ocisObsqHint.is-bad{color:#b42318}
+  .ocis-obsq-chartwrap{margin:0 12px 2px}
+  .ocis-obsq-chartbar{
+    display:flex;align-items:center;gap:8px;padding:2px 0 4px;
+    font:12px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif;color:var(--text-dim,#666);
+  }
+  .ocis-obsq-chartbar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ocis-obsq-chartbar button{
+    border:none;background:transparent;cursor:pointer;padding:0 4px;
+    font:13px/1 sans-serif;color:#8b8b98;
+  }
+  .ocis-obsq-chart{height:240px;width:100%}
+  .ocis-obsq-dlg--chart .ocis-constraint-scroll{max-height:26vh}
   .ocis-sched-dlg{font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif}
   .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:#8b949e}
   .ocis-sched-scroll{max-height:46vh;overflow:auto}
@@ -2648,7 +2660,7 @@
   <script src="/topo_ui/graph-data-assim.js?v=2"></script>
   <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=2"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=4"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 
 </body>

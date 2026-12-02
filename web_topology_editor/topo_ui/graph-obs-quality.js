@@ -216,6 +216,11 @@
 			'<thead><tr><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
 			'<th>天数</th><th>点数</th><th>流量</th><th>水位</th><th>负值</th><th>绝对水位</th><th>问题</th></tr></thead>' +
 			'<tbody id="ocisObsqBody"></tbody></table></div>' +
+			'<div class="ocis-obsq-chartwrap" id="ocisObsqChartWrap" hidden>' +
+			'<div class="ocis-obsq-chartbar"><span id="ocisObsqChartTitle"></span>' +
+			'<button type="button" id="ocisObsqChartClose" title="关闭过程线">✕</button></div>' +
+			'<div class="ocis-obsq-chart" id="ocisObsqChart"></div>' +
+			'</div>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
@@ -236,6 +241,10 @@
 			var name = tr.getAttribute('data-node');
 			setStatus('已选：' + name, false);
 			flashNode(name);
+			showSeries(name);
+		});
+		dlg.querySelector('#ocisObsqChartClose').addEventListener('click', function () {
+			hideSeries();
 		});
 
 		if (typeof jQuery === 'undefined') return;
@@ -245,6 +254,7 @@
 			modal: false,
 			autoOpen: false,
 			position: { my: 'right top', at: 'right-16 top+64', of: window, collision: 'fit' },
+			resize: function () { resizeChart(); },
 			buttons: { '关闭': function () { jQuery(this).dialog('close'); } }
 		});
 	}
@@ -294,6 +304,143 @@
 			chip.textContent = k + ' ' + GRADE_LABEL[k] + ' · ' + ((grades && grades[k]) || 0);
 			box.appendChild(chip);
 		});
+	}
+
+	/* ---------- 过程线 ---------- */
+
+	function fmtMs(ms) {
+		var d = new Date(Number(ms));
+		function p2(v) { return (v < 10 ? '0' : '') + v; }
+		return (d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+	}
+
+	function chartOption(series, levelAbsolute) {
+		var dark = isDark();
+		var axis = dark ? '#cbd5e1' : '#334155';
+		var split = dark ? 'rgba(255,255,255,.12)' : 'rgba(16,18,28,.1)';
+		var lines = [];
+		var names = [];
+		series.forEach(function (s) {
+			names.push(s.label);
+			lines.push({
+				name: s.label + (s.unit ? ' (' + s.unit + ')' : ''),
+				type: 'line',
+				showSymbol: false,
+				sampling: 'lttb',
+				lineStyle: { width: 1.2 },
+				connectNulls: false,
+				yAxisIndex: s.metric === 'flow' ? 0 : 1,
+				data: s.points.map(function (p) { return [p[0], p[1]]; })
+			});
+		});
+		return {
+			animation: false,
+			backgroundColor: 'transparent',
+			grid: { left: 52, right: 56, top: 14, bottom: 26 },
+			tooltip: {
+				trigger: 'axis',
+				axisPointer: { type: 'cross' },
+				backgroundColor: dark ? 'rgba(28,29,38,.94)' : 'rgba(255,255,255,.96)',
+				borderColor: split,
+				textStyle: { color: axis, fontSize: 12 },
+				formatter: function (ps) {
+					if (!ps || !ps.length) return '';
+					var out = fmtMs(ps[0].value[0]);
+					ps.forEach(function (p) {
+						var v = p.value[1];
+						out += '<br>' + p.seriesName + '：' + (Math.round(v * 1000) / 1000);
+					});
+					return out;
+				}
+			},
+			legend: { show: false, data: names },
+			xAxis: {
+				type: 'time',
+				axisLine: { lineStyle: { color: split } },
+				axisLabel: { color: axis, fontSize: 11 },
+				splitLine: { show: false }
+			},
+			yAxis: [
+				{
+					type: 'value', name: 'm³/s', scale: true,
+					nameTextStyle: { color: axis, fontSize: 10 },
+					axisLabel: { color: axis, fontSize: 11 },
+					splitLine: { lineStyle: { color: split } }
+				},
+				{
+					type: 'value', name: levelAbsolute ? 'm(绝对)' : 'm', scale: true,
+					nameTextStyle: { color: axis, fontSize: 10 },
+					axisLabel: { color: axis, fontSize: 11 },
+					splitLine: { show: false }
+				}
+			],
+			series: lines
+		};
+	}
+
+	function showSeries(nodeName) {
+		var item = null;
+		state.items.forEach(function (it) { if (it.node === nodeName) item = it; });
+		if (!item || !item.stationId) return;
+		var wrap = document.getElementById('ocisObsqChartWrap');
+		var box = document.getElementById('ocisObsqChart');
+		var title = document.getElementById('ocisObsqChartTitle');
+		var dlg = document.getElementById('ocisObsQualityDlg');
+		if (!wrap || !box) return;
+		wrap.hidden = false;
+		if (dlg) dlg.classList.add('ocis-obsq-dlg--chart');
+		if (title) title.textContent = item.node + ' ← ' + item.station + '（' +
+			(item.coveragePct == null ? '—' : item.coveragePct + '%') + '，读取中…）';
+		if (typeof echarts === 'undefined') {
+			if (title) title.textContent = 'ECharts 未加载';
+			return;
+		}
+		if (!state.chart) state.chart = echarts.init(box, null, { renderer: 'canvas' });
+		state.chart.resize();
+		state.chart.showLoading({ text: '读取中…', textColor: isDark() ? '#cbd5e1' : '#334155', maskColor: 'transparent' });
+
+		var w = state.window || {};
+		var qs = '?case=' + encodeURIComponent(caseName()) +
+			'&station_id=' + encodeURIComponent(item.stationId);
+		if (w.start) qs += '&start=' + encodeURIComponent(w.start);
+		if (w.end) qs += '&end=' + encodeURIComponent(w.end);
+		state.seriesFor = nodeName;
+
+		fetch('/api/obs-quality/series' + qs)
+			.then(function (res) { return res.json(); })
+			.then(function (data) {
+				if (state.seriesFor !== nodeName) return; // 已切到别的行
+				if (!data || data.ok === false || !(data.series || []).length) {
+					throw new Error((data && (data.error || data.hint)) || '该站没有可画的过程线');
+				}
+				state.chart.hideLoading();
+				state.chart.setOption(chartOption(data.series, !!data.levelAbsolute), true);
+				if (title) {
+					title.textContent = item.node + ' ← ' + item.station +
+						'（' + data.window.start.slice(0, 10) + ' ~ ' + data.window.end.slice(0, 10) + ' · ' +
+						data.rows + ' 点' + (data.bucket > 1 ? '，每 ' + data.bucket + ' 点平均' : '') + ' · ' +
+						data.series.map(function (s) {
+							return s.label + (s.unit ? ' ' + s.unit : '');
+						}).join(' / ') + '）';
+				}
+			})
+			.catch(function (err) {
+				if (state.seriesFor !== nodeName) return;
+				state.chart.hideLoading();
+				if (title) title.textContent = item.node + ' ← ' + item.station + '（' + (err.message || '读取失败') + '）';
+			});
+	}
+
+	function hideSeries() {
+		state.seriesFor = '';
+		var wrap = document.getElementById('ocisObsqChartWrap');
+		var dlg = document.getElementById('ocisObsQualityDlg');
+		if (wrap) wrap.hidden = true;
+		if (dlg) dlg.classList.remove('ocis-obsq-dlg--chart');
+	}
+
+	function resizeChart() {
+		if (state.chart) state.chart.resize();
 	}
 
 	function render(data) {
@@ -370,12 +517,14 @@
 		if (start) qs += '&start=' + encodeURIComponent(start);
 		if (end) qs += '&end=' + encodeURIComponent(end);
 		setStatus('读取中…', false);
+		hideSeries();
 		return fetch('/api/obs-quality' + qs)
 			.then(function (res) { return res.json(); })
 			.then(function (data) {
 				if (!data || data.ok === false) {
 					throw new Error((data && (data.error || data.hint)) || '接口失败');
 				}
+				state.window = data.window || null;
 				if (startEl && !startEl.value) startEl.value = (data.window && data.window.start || '').slice(0, 10);
 				if (endEl && !endEl.value) endEl.value = (data.window && data.window.end || '').slice(0, 10);
 				render(data);
@@ -408,6 +557,7 @@
 				resizeOverlay();
 				if (!raf) raf = requestAnimationFrame(paint);
 				window.addEventListener('resize', resizeOverlay);
+				window.addEventListener('resize', resizeChart);
 			} else if (Date.now() - started > 30000) {
 				clearInterval(timer);
 			}
