@@ -24,6 +24,10 @@
 			prompt: '对 htyj 案例做一次优化调度试验：先看 /api/opt-milp/algorithms，选一个可跑算法，用合理的时间窗跑一次，读 /api/opt-milp/job 的结果，汇报目标值、需水满足率和产物文件。'
 		},
 		{
+			label: 'PID 闭环',
+			prompt: '读 skills/canal-mpc-closed-loop/SKILL.md 与 skills/ph-case-reconstruction/SKILL.md，说明本项目的 PID 预热（块首丢 12–24 h）、Kp 四级平台判定和 13×720 h 块评估流程；然后给出在 ph_2025 上做一轮全年参数评估的执行计划（预热时长、并发、预计耗时、判据），先不要开跑。'
+		},
+		{
 			label: '边界重建',
 			prompt: '读 tools/ocismilpnet-mac-win/skills/ocis-coupled-reconstruction/SKILL.md，说明开度模式分水/补水联合重建的适用条件；然后用 tools/gate_boundary_reconstruction.py 做配置检查（check），汇报需要哪些输入、当前案例还缺什么。'
 		},
