@@ -458,6 +458,17 @@
 			return isFinite(v) && v > 0 ? v : 1;
 		}
 
+		function softKey(v) {
+			var s = String(v == null ? '' : v);
+			if (typeof s.normalize === 'function') {
+				try { s = s.normalize('NFKC'); } catch (e) { /* ignore */ }
+			}
+			return s.replace(/[\s\u3000]+/g, '')
+				.replace(/[（）]/g, function (m) { return m === '（' ? '(' : ')'; })
+				.replace(/[·・]/g, '')
+				.toLowerCase();
+		}
+
 		function nodeBBox() {
 			var minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
 			for (var i = 0; i < nodes.length; i++) {
@@ -499,10 +510,14 @@
 			// 吸引用 targets 的键：那是模型闸/水源名，与图节点同名；
 			// shpLayer 的名字是 SHP 要素名，不一定与节点一致（曾因此一个都吸不动）。
 			sp.byName = Object.create(null);
+			sp.bySoft = Object.create(null);
 			Object.keys(sp.targetRaw || {}).forEach(function (name) {
 				var p = sp.targetRaw[name];
 				if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
-				sp.byName[name] = { x: mapX(p.x), y: mapY(p.y) };
+				var tp = { x: mapX(p.x), y: mapY(p.y) };
+				sp.byName[name] = tp;
+				var k = softKey(name);
+				if (k && !sp.bySoft[k]) sp.bySoft[k] = tp;
 			});
 			sp.bbox = {
 				minX: nb.cx - (sw * k) / 2,
@@ -520,7 +535,7 @@
 			var a = 0.06 * sp.strength;
 			var moved = 0;
 			for (var i = 0; i < nodes.length; i++) {
-				var t = sp.byName[nodes[i].name];
+				var t = sp.byName[nodes[i].name] || sp.bySoft[softKey(nodes[i].name)];
 				if (!t) continue;
 				var dx = t.x - nodes[i].x;
 				var dy = t.y - nodes[i].y;

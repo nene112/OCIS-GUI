@@ -1439,6 +1439,37 @@
 		return byName;
 	}
 
+	/**
+	 * 软键：全角/半角、空格、括号、大小写、结尾「闸」差异都不再影响匹配。
+	 * edges.csv 与 SHP 的闸名常差一个全角括号或空格，精确匹配会整批漏掉（看起来像编码问题）。
+	 */
+	function softNameKey(v) {
+		var s = String(v == null ? '' : v);
+		if (typeof s.normalize === 'function') {
+			try { s = s.normalize('NFKC'); } catch (e) { /* ignore */ }
+		}
+		s = s.replace(/[\s\u3000]+/g, '')
+			.replace(/[（）]/g, function (m) { return m === '（' ? '(' : ')'; })
+			.replace(/[·・]/g, '')
+			.toLowerCase();
+		return s;
+	}
+
+	/** 软键索引；同名冲突（歧义）置空，宁可不匹配也不乱配。 */
+	function softIndex(graph) {
+		var map = Object.create(null);
+		graph.activeNodeIds().forEach(function (id) {
+			var node = graph.getNode(id);
+			var name = nodeDisplayName(node);
+			if (!name) return;
+			var k = softNameKey(name);
+			if (!k) return;
+			if (map[k] && map[k].id !== node.id) { map[k] = null; return; }
+			map[k] = node;
+		});
+		return map;
+	}
+
 	/** Attract targets = currently displayed SHP markers (after 缩放/scaleCenter). */
 	function shpTargetMap() {
 		var map = Object.create(null);
@@ -1504,13 +1535,14 @@
 		var vel = g.layout && g.layout.velocities;
 		var anchors = shpTargetMap();
 		var byName = nameIndex(graph);
+		var bySoft = softIndex(graph);
 		var gain = readAttractK();
 		// 吸引线有力：每帧按剩余距离拉近（力度越大越快），贴到 0.05 内直接吸附到显示点。
 		var alpha = Math.min(0.6, 0.02 + gain * 0.08);
 		var n = 0;
 		var sx = 0, sy = 0;
 		Object.keys(anchors).forEach(function (name) {
-			var node = byName[name];
+			var node = byName[name] || bySoft[softNameKey(name)];
 			if (!node || isCanalNode(node)) return;
 			var sk = strengthKeyForNode(node);
 			if (allowFreeForce(sk) || allowFreeForce('other')) return;
@@ -2889,10 +2921,19 @@
 		diag: function () {
 			var g = gObj();
 			var graph = g && typeof g.getGraph === 'function' ? g.getGraph() : null;
+			var matchedNodes = 0;
+			if (graph) {
+				var byName = nameIndex(graph);
+				var bySoft = softIndex(graph);
+				Object.keys(forceTargets || {}).forEach(function (name) {
+					if (byName[name] || bySoft[softNameKey(name)]) matchedNodes += 1;
+				});
+			}
 			return {
 				active: spatialActive,
 				busy: busy,
 				targets: Object.keys(forceTargets || {}).length,
+				matchedNodes: matchedNodes,
 				mappedShp: mappedShp ? mappedShp.length : 0,
 				rawShpAll: rawShpAll ? rawShpAll.length : 0,
 				rawGateGis: rawGateGis ? Object.keys(rawGateGis).length : 0,
