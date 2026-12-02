@@ -2321,6 +2321,17 @@
 
 	function startSpatialAttract() {
 		spatialActive = true;
+		// 自由力导会把勾选类型的节点从 SHP 吸引里排除（allowFreeForce 直接跳过），
+		// 它又是持久化的——用户上次开过就会让「空间分布」看起来完全无效。开空间分布时先关掉。
+		if (freeForceTypes && freeForceTypes.size > 0) {
+			freeForceTypes.clear();
+			persistFreeForceTypes();
+			syncFreeForceUi();
+			freeForceSteps = 0;
+			freeForceEndsAt = 0;
+			freeForceNotified = false;
+			spatialToast('空间分布：已自动关闭「自由力导」（它会阻止节点被 SHP 吸引）', false);
+		}
 		var dur = readDuration();
 		spatialEndsAt = dur > 0 ? (Date.now() + dur * 1000) : 0;
 		applyHierarchicalAttractors._warned = false;
