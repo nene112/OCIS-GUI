@@ -18,6 +18,7 @@
 	var hover = -1;
 	var canvas;
 	var ctx;
+	var spatial2d = null;
 
 	function caseName() {
 		var q = new URLSearchParams(window.location.search).get('data');
@@ -309,6 +310,7 @@
 		if (hint) {
 			hint.textContent = reasonText() + '  ·  ' + nodes.length + ' 节点 · ' + links.length + ' 边 · 滚轮缩放，拖动画布';
 		}
+		if (spatial2d) spatial2d.drawOverlay(toScreen);
 		var idle = document.querySelector('.statusbar .idle-text');
 		if (idle) idle.textContent = nodes.length + ' nodes · ' + links.length + ' edges · Canvas 2D';
 	}
@@ -378,6 +380,16 @@
 		bindCanvas();
 		resize();
 		install2dTopoLive();
+		spatial2d = installSpatial2D();
+		window.__ocisSpatial2D = spatial2d;
+		// 捕获阶段先接「空间分布」按钮，WebGPU 版的处理在冒泡阶段且会提示不可用
+		document.addEventListener('click', function (ev) {
+			var t = ev.target;
+			if (!t || !t.closest || !t.closest('#ocisSpatialLayout') || !started) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			spatial2d.toggle();
+		}, true);
 		var name = caseName();
 		var url = name
 			? '/api/graph-case?case=' + encodeURIComponent(name) + '&_=' + Date.now()
@@ -392,6 +404,261 @@
 			var hint = document.getElementById('fallback2dHint');
 			if (hint) hint.textContent = '无法加载拓扑：' + (err.message || err);
 		}
+	}
+
+	function installSpatial2D() {
+		/**
+		 * 无 WebGPU 时的「空间分布」：把 /api/graph-spatial-layout 的 GIS 锚点
+		 * 等比映射进当前节点包围盒，匹配到的节点按弹簧逐步靠过去。
+		 * 与 WebGPU 版共用同一个后端接口，交互（按钮 / 缩放 / 力度）也共用同一套控件。
+		 */
+		var sp = {
+			active: false,
+			loading: false,
+			promise: null,
+			raw: [],
+			src: null,
+			anchors: [],
+			byName: Object.create(null),
+			zoom: 1,
+			strength: 1,
+			raf: 0,
+			err: ''
+		};
+
+		function btn() { return document.getElementById('ocisSpatialLayout'); }
+
+		function toast(msg) {
+			var box = document.getElementById('ocisSpatial2dToast');
+			if (!box) {
+				box = document.createElement('div');
+				box.id = 'ocisSpatial2dToast';
+				box.style.cssText = 'position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:12000;' +
+					'max-width:72vw;padding:8px 14px;border-radius:10px;color:#fff;display:none;' +
+					'font:12px/1.5 "Source Sans 3","Microsoft YaHei",sans-serif;' +
+					'box-shadow:0 10px 26px -14px rgba(0,0,0,.65);pointer-events:none;' +
+					'background:rgba(185,28,28,.95);';
+				document.body.appendChild(box);
+			}
+			box.textContent = String(msg || '');
+			box.style.display = 'block';
+			clearTimeout(toast._t);
+			toast._t = setTimeout(function () { box.style.display = 'none'; }, 8000);
+		}
+
+		function readZoom() {
+			var el = document.getElementById('ocisSpatialScale');
+			var v = el ? Number(el.value) : 1;
+			return isFinite(v) && v > 0 ? v : 1;
+		}
+
+		function readStrength() {
+			var el = document.getElementById('ocisAttractK');
+			var v = el ? Number(el.value) : 1;
+			return isFinite(v) && v > 0 ? v : 1;
+		}
+
+		function nodeBBox() {
+			var minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+			for (var i = 0; i < nodes.length; i++) {
+				if (nodes[i].x < minx) minx = nodes[i].x;
+				if (nodes[i].x > maxx) maxx = nodes[i].x;
+				if (nodes[i].y < miny) miny = nodes[i].y;
+				if (nodes[i].y > maxy) maxy = nodes[i].y;
+			}
+			if (!isFinite(minx)) return { cx: 0, cy: 0, w: 40, h: 40 };
+			return {
+				cx: (minx + maxx) / 2,
+				cy: (miny + maxy) / 2,
+				w: Math.max(8, maxx - minx),
+				h: Math.max(8, maxy - miny)
+			};
+		}
+
+		function mapAnchors() {
+			if (!sp.raw.length) return;
+			var sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity;
+			sp.raw.forEach(function (p) {
+				if (p.x < sx0) sx0 = p.x;
+				if (p.x > sx1) sx1 = p.x;
+				if (p.y < sy0) sy0 = p.y;
+				if (p.y > sy1) sy1 = p.y;
+			});
+			var sw = Math.max(1e-9, sx1 - sx0);
+			var sh = Math.max(1e-9, sy1 - sy0);
+			var scx = (sx0 + sx1) / 2;
+			var scy = (sy0 + sy1) / 2;
+			var nb = nodeBBox();
+			sp.zoom = readZoom();
+			var k = Math.min(nb.w / sw, nb.h / sh) * 0.92 * sp.zoom;
+			function mapX(x) { return (x - scx) * k + nb.cx; }
+			function mapY(y) { return (y - scy) * k + nb.cy; }
+			sp.anchors = sp.raw.map(function (p) {
+				return { name: p.name, x: mapX(p.x), y: mapY(p.y) };
+			});
+			// 吸引用 targets 的键：那是模型闸/水源名，与图节点同名；
+			// shpLayer 的名字是 SHP 要素名，不一定与节点一致（曾因此一个都吸不动）。
+			sp.byName = Object.create(null);
+			Object.keys(sp.targetRaw || {}).forEach(function (name) {
+				var p = sp.targetRaw[name];
+				if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+				sp.byName[name] = { x: mapX(p.x), y: mapY(p.y) };
+			});
+			sp.bbox = {
+				minX: nb.cx - (sw * k) / 2,
+				maxX: nb.cx + (sw * k) / 2,
+				minY: nb.cy - (sh * k) / 2,
+				maxY: nb.cy + (sh * k) / 2,
+				cx: nb.cx,
+				cy: nb.cy
+			};
+		}
+
+		function tick() {
+			if (!sp.active) return;
+			sp.strength = readStrength();
+			var a = 0.06 * sp.strength;
+			var moved = 0;
+			for (var i = 0; i < nodes.length; i++) {
+				var t = sp.byName[nodes[i].name];
+				if (!t) continue;
+				var dx = t.x - nodes[i].x;
+				var dy = t.y - nodes[i].y;
+				if (Math.abs(dx) < 0.005 && Math.abs(dy) < 0.005) continue;
+				nodes[i].x += dx * a;
+				nodes[i].y += dy * a;
+				moved++;
+			}
+			// 只吸闸/水源：曾经让渠段另一端跟随一半位移，结果整图被慢慢拖成一团，
+			// 因为跟随也是累加的。2D 版不做层级吸引，保持原网络形状。
+			draw();
+			sp.raf = requestAnimationFrame(tick);
+		}
+
+		function load() {
+			if (sp.promise) return sp.promise;
+			var name = caseName();
+			if (!name) return Promise.resolve(false);
+			sp.loading = true;
+			sp.promise = fetch('/api/graph-spatial-layout?case=' + encodeURIComponent(name) + '&_=' + Date.now(),
+				{ cache: 'no-store' })
+				.then(function (r) { return r.json().then(function (d) { return { r: r, d: d }; }); })
+				.then(function (pack) {
+					if (!pack.r.ok || !pack.d || pack.d.error) {
+						throw new Error('HTTP ' + pack.r.status + (pack.d && pack.d.error ? ' · ' + pack.d.error : ''));
+					}
+					var d = pack.d;
+					sp.raw = (d.shpLayer && d.shpLayer.length)
+						? d.shpLayer.slice()
+						: Object.keys(d.targets || {}).map(function (k) {
+							return { name: k, x: Number(d.targets[k].x), y: Number(d.targets[k].y) };
+						});
+					sp.raw = sp.raw.filter(function (p) { return p && isFinite(p.x) && isFinite(p.y); });
+					sp.targetRaw = d.targets || {};
+					sp.loading = false;
+					return sp.raw.length > 0;
+				})
+				.catch(function (err) {
+					sp.loading = false;
+					sp.err = err && err.message ? err.message : String(err);
+					sp.promise = null;
+					toast('空间分布（2D）：取 SHP 锚点失败 ' + sp.err);
+					return false;
+				});
+			return sp.promise;
+		}
+
+		function start() {
+			return load().then(function (ok) {
+				if (!ok) return false;
+				mapAnchors();
+				sp.active = true;
+				if (btn()) {
+					btn().classList.add('active');
+					btn().title = 'Canvas 2D 空间分布：' + sp.anchors.length + ' 个锚点（再点停止）';
+				}
+				if (!sp.raf) sp.raf = requestAnimationFrame(tick);
+				return true;
+			});
+		}
+
+		function stop() {
+			sp.active = false;
+			if (sp.raf) cancelAnimationFrame(sp.raf);
+			sp.raf = 0;
+			if (btn()) {
+				btn().classList.remove('active');
+				btn().title = 'SHP→节制→渠段→内边界 层级吸引（再点停止）';
+			}
+			draw();
+		}
+
+		function toggle() {
+			if (sp.active) { stop(); return Promise.resolve(false); }
+			return start();
+		}
+
+		// 缩放/力度滑杆：缩放改映射比例，力度改每帧步长
+		['ocisSpatialScale', 'ocisAttractK'].forEach(function (id) {
+			var el = document.getElementById(id);
+			if (!el) return;
+			el.addEventListener('input', function () {
+				if (!sp.active) return;
+				if (id === 'ocisSpatialScale') mapAnchors();
+			});
+		});
+
+		return {
+			toggle: toggle,
+			stop: stop,
+			isActive: function () { return sp.active; },
+			anchors: function () { return sp.anchors.slice(); },
+			diag: function () {
+				var matched = 0;
+				var sample = [];
+				for (var i = 0; i < nodes.length; i++) {
+					if (!sp.byName[nodes[i].name]) continue;
+					matched++;
+					if (sample.length < 5) {
+						sample.push({
+							name: nodes[i].name,
+							x: Math.round(nodes[i].x * 1000) / 1000,
+							y: Math.round(nodes[i].y * 1000) / 1000
+						});
+					}
+				}
+				return {
+					mode: 'canvas2d',
+					active: sp.active,
+					anchors: sp.anchors.length,
+					raw: sp.raw.length,
+					targets: Object.keys(sp.byName).length,
+					matched: matched,
+					zoom: sp.zoom,
+					err: sp.err,
+					sample: sample
+				};
+			},
+			drawOverlay: function (screenOf) {
+				if (!sp.active || !sp.bbox) return;
+				var a = screenOf(sp.bbox.minX, sp.bbox.minY);
+				var b = screenOf(sp.bbox.maxX, sp.bbox.maxY);
+				ctx.save();
+				ctx.setLineDash([5, 4]);
+				ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+				ctx.lineWidth = 1;
+				ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+				ctx.setLineDash([]);
+				ctx.fillStyle = 'rgba(245, 158, 11, 0.85)';
+				sp.anchors.forEach(function (p) {
+					var s = screenOf(p.x, p.y);
+					ctx.beginPath();
+					ctx.arc(s[0], s[1], 2.2, 0, Math.PI * 2);
+					ctx.fill();
+				});
+				ctx.restore();
+			}
+		};
 	}
 
 	function install2dTopoLive() {
@@ -478,7 +745,10 @@
 			return;
 		}
 		if (!navigator.gpu || (!window.isSecureContext && !hostIsLoopback())) {
+			// 没有 WebGPU 也照样出图：Canvas 2D 接管，空间分布走 2D 实现
 			showUnavailableHint();
+			boot();
+			return;
 		}
 		var fb = document.getElementById('fallback');
 		if (fb && window.MutationObserver) {
@@ -503,8 +773,10 @@
 				return;
 			}
 			if (Date.now() - t0 > 8000) {
+				// WebGPU 有 API 但初始化失败：8 s 后仍无 window.g，就用 2D 兜底
 				clearInterval(timer);
 				showUnavailableHint();
+				boot();
 			}
 		}, 80);
 	}
