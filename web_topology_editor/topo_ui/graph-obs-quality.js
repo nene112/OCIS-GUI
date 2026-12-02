@@ -10,16 +10,55 @@
 	'use strict';
 
 	var GRADE_COLOR = {
-		A: 'rgba(34, 197, 94, 0.95)',
-		B: 'rgba(234, 179, 8, 0.95)',
-		C: 'rgba(239, 68, 68, 0.95)',
-		D: 'rgba(148, 163, 184, 0.55)'
+		A: '#22c55e',
+		B: '#eab308',
+		C: '#ef4444',
+		D: '#94a3b8'
 	};
 	var GRADE_LABEL = { A: '优', B: '良', C: '差', D: '无' };
 	var FLOW_COLOR = '#5470c6';
 	var LEVEL_COLOR = '#ee6666';
 	var OVERLAY_ID = 'topo-obs-quality-overlay';
-	var PAD = 2.2;
+	var STYLE_KEY = 'ocisObsQualityStyle';
+	var PAD = 2.2; // 环半径 = nodeScale * PAD * 0.5 * 用户倍率
+
+	/** 着色样式（颜色 + 环大小），存在 localStorage 里。 */
+	var style = loadStyle();
+
+	function loadStyle() {
+		var def = { scale: 1, colors: Object.assign({}, GRADE_COLOR) };
+		try {
+			var raw = localStorage.getItem(STYLE_KEY);
+			if (!raw) return def;
+			var saved = JSON.parse(raw);
+			if (saved && isFinite(saved.scale)) def.scale = Math.max(0.4, Math.min(4, Number(saved.scale)));
+			if (saved && saved.colors) {
+				Object.keys(GRADE_COLOR).forEach(function (k) {
+					if (typeof saved.colors[k] === 'string' && /^#[0-9a-f]{6}$/i.test(saved.colors[k])) {
+						def.colors[k] = saved.colors[k];
+					}
+				});
+			}
+		} catch (e) { /* ignore */ }
+		return def;
+	}
+
+	function saveStyle() {
+		try { localStorage.setItem(STYLE_KEY, JSON.stringify(style)); } catch (e) { /* ignore */ }
+	}
+
+	function gradeColor(grade) {
+		var hex = style.colors[grade] || style.colors.C || GRADE_COLOR.C;
+		return hex;
+	}
+
+	function gradeColorAlpha(grade, alpha) {
+		var hex = gradeColor(grade).replace('#', '');
+		var r = parseInt(hex.slice(0, 2), 16);
+		var g = parseInt(hex.slice(2, 4), 16);
+		var b = parseInt(hex.slice(4, 6), 16);
+		return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + (alpha == null ? 0.95 : alpha) + ')';
+	}
 
 	var state = {
 		items: [],
@@ -35,6 +74,8 @@
 	var overlay = null;
 	var ctx = null;
 	var raf = 0;
+	/** 最近一次渲染的等级计数，供着色设置窗口刷新图例。 */
+	var lastGrades = null;
 
 	function caseName() {
 		try {
@@ -121,7 +162,8 @@
 
 	function nodeRadius(g) {
 		var base = (g && g.renderer && g.renderer.nodeScale > 0) ? Number(g.renderer.nodeScale) : 8;
-		return Math.max(7, base * PAD * 0.5);
+		var k = (style && isFinite(style.scale)) ? Number(style.scale) : 1;
+		return Math.max(4, base * PAD * 0.5 * k);
 	}
 
 	function paint() {
@@ -146,7 +188,7 @@
 				var p = worldToCss(g, pos[id * 2], pos[id * 2 + 1]);
 				ctx.beginPath();
 				ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-				ctx.strokeStyle = GRADE_COLOR[item.grade] || GRADE_COLOR.C;
+				ctx.strokeStyle = gradeColor(item.grade);
 				ctx.lineWidth = item.grade === 'C' ? 3 : 2.2;
 				ctx.stroke();
 				n += 1;
@@ -163,7 +205,7 @@
 					var p = worldToCss(g, pos[id * 2], pos[id * 2 + 1]);
 					ctx.beginPath();
 					ctx.arc(p[0], p[1], r * 0.7, 0, Math.PI * 2);
-					ctx.strokeStyle = GRADE_COLOR.D;
+					ctx.strokeStyle = gradeColorAlpha('D', 0.55);
 					ctx.lineWidth = 1;
 					ctx.stroke();
 				});
@@ -188,7 +230,7 @@
 			btn.type = 'button';
 			btn.id = 'ocisObsQualityBtn';
 			btn.title = '按模型节点统计实测数据的覆盖与异常';
-			btn.textContent = '实测质量';
+			btn.textContent = '实测质量检查';
 		}
 		btn.className = 'ocis-min-supply-chip ocis-layer-btn';
 		var host = sideHost();
@@ -225,6 +267,7 @@
 			'</div>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
+			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
@@ -233,6 +276,10 @@
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
 			state.paint = !!ev.target.checked;
+		});
+		dlg.querySelector('#ocisObsqStyleBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			openStylePop();
 		});
 		dlg.querySelector('#ocisObsqMissing').addEventListener('change', function (ev) {
 			state.showMissing = !!ev.target.checked;
@@ -251,7 +298,7 @@
 
 		if (typeof jQuery === 'undefined') return;
 		jQuery(dlg).dialog({
-			title: '实测质量',
+			title: '实测质量检查',
 			width: Math.min(980, Math.max(420, window.innerWidth - 40)),
 			modal: false,
 			autoOpen: false,
@@ -261,6 +308,90 @@
 		});
 	}
 
+	/** 「设置」小窗：环大小 + 四级颜色，改完立即生效并记住。 */
+	function openStylePop() {
+		var old = document.getElementById('ocisObsqStylePop');
+		if (old) { old.remove(); return; }
+		var btn = document.getElementById('ocisObsqStyleBtn');
+		var pop = document.createElement('div');
+		pop.id = 'ocisObsqStylePop';
+		pop.style.cssText = 'position:fixed;z-index:13050;min-width:230px;padding:10px 12px;border-radius:10px;' +
+			'background:rgba(255,255,255,.98);border:1px solid rgba(16,18,28,.14);color:#1c1d27;' +
+			'box-shadow:0 14px 32px -18px rgba(0,0,0,.6);font:12px/1.5 "Source Sans 3","Microsoft YaHei",sans-serif;';
+		if (document.body.classList.contains('dark')) {
+			pop.style.background = 'rgba(28,29,38,.98)';
+			pop.style.color = '#e8e8ef';
+			pop.style.borderColor = 'rgba(255,255,255,.14)';
+		}
+		var rows = '';
+		rows += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+			'<span style="flex:1">环大小</span>' +
+			'<input type="range" id="ocisObsqScale" min="0.4" max="4" step="0.1" value="' + style.scale + '" style="width:100px">' +
+			'<b id="ocisObsqScaleVal" style="width:34px;text-align:right">' + Number(style.scale).toFixed(1) + '×</b>' +
+			'</div>';
+		['A', 'B', 'C', 'D'].forEach(function (k) {
+			rows += '<div style="display:flex;align-items:center;gap:8px;margin:4px 0">' +
+				'<span style="flex:1">' + k + ' ' + GRADE_LABEL[k] + '</span>' +
+				'<input type="color" data-grade="' + k + '" value="' + style.colors[k] + '" ' +
+				'style="width:34px;height:22px;padding:0;border:none;background:transparent;cursor:pointer">' +
+				'</div>';
+		});
+		rows += '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">' +
+			'<button type="button" id="ocisObsqStyleReset" style="border:1px dashed rgba(91,77,184,.5);background:transparent;' +
+			'color:inherit;border-radius:999px;padding:2px 10px;cursor:pointer;font:inherit">恢复默认</button>' +
+			'<button type="button" id="ocisObsqStyleClose" style="border:none;background:#5b4db8;color:#fff;border-radius:999px;' +
+			'padding:3px 12px;cursor:pointer;font:inherit">完成</button></div>';
+		pop.innerHTML = rows;
+		document.body.appendChild(pop);
+		if (btn) {
+			var r = btn.getBoundingClientRect();
+			var pw = pop.offsetWidth || 240;
+			var ph = pop.offsetHeight || 200;
+			var left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left - 120));
+			var top = r.bottom + 6;
+			if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+			pop.style.left = left + 'px';
+			pop.style.top = top + 'px';
+		}
+		pop.querySelector('#ocisObsqScale').addEventListener('input', function (ev) {
+			style.scale = Math.max(0.4, Math.min(4, Number(ev.target.value) || 1));
+			pop.querySelector('#ocisObsqScaleVal').textContent = style.scale.toFixed(1) + '×';
+			saveStyle();
+		});
+		pop.querySelectorAll('input[type=color]').forEach(function (inp) {
+			inp.addEventListener('input', function (ev) {
+				var k = ev.target.getAttribute('data-grade');
+				if (!k) return;
+				style.colors[k] = String(ev.target.value).toLowerCase();
+				saveStyle();
+				renderLegend(lastGrades);
+			});
+		});
+		pop.querySelector('#ocisObsqStyleReset').addEventListener('click', function () {
+			style = { scale: 1, colors: Object.assign({}, GRADE_COLOR) };
+			saveStyle();
+			pop.querySelector('#ocisObsqScale').value = '1';
+			pop.querySelector('#ocisObsqScaleVal').textContent = '1.0×';
+			pop.querySelectorAll('input[type=color]').forEach(function (inp) {
+				var k = inp.getAttribute('data-grade');
+				if (k && style.colors[k]) inp.value = style.colors[k];
+			});
+			renderLegend(lastGrades);
+		});
+		pop.querySelector('#ocisObsqStyleClose').addEventListener('click', function () { pop.remove(); });
+		setTimeout(function () {
+			document.addEventListener('pointerdown', function onDoc(ev) {
+				if (!document.getElementById('ocisObsqStylePop')) {
+					document.removeEventListener('pointerdown', onDoc);
+					return;
+				}
+				if (ev.target.closest && ev.target.closest('#ocisObsqStylePop, #ocisObsqStyleBtn')) return;
+				var el = document.getElementById('ocisObsqStylePop');
+				if (el) el.remove();
+				document.removeEventListener('pointerdown', onDoc);
+			});
+		}, 0);
+	}
 	function flashNode(name) {
 		var g = gObj();
 		var graph = graphOf(g);
@@ -302,7 +433,10 @@
 		box.innerHTML = '';
 		['A', 'B', 'C', 'D'].forEach(function (k) {
 			var chip = document.createElement('span');
-			chip.className = 'ocis-obsq-grade ocis-obsq-grade-' + k;
+			chip.className = 'ocis-obsq-grade';
+			chip.style.background = gradeColorAlpha(k, 0.18);
+			chip.style.color = gradeColor(k);
+			chip.style.borderLeft = '3px solid ' + gradeColor(k);
 			chip.textContent = k + ' ' + GRADE_LABEL[k] + ' · ' + ((grades && grades[k]) || 0);
 			box.appendChild(chip);
 		});
@@ -486,7 +620,8 @@
 			if (iss.zero) chip('零值站', iss.zero);
 			if (iss.sparse) chip('稀疏站', iss.sparse);
 		}
-		renderLegend(data && data.summary && data.summary.grades);
+		lastGrades = (data && data.summary && data.summary.grades) || null;
+		renderLegend(lastGrades);
 
 		if (!body) return;
 		body.innerHTML = '';
