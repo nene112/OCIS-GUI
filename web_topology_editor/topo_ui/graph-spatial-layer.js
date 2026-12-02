@@ -68,7 +68,9 @@
 	 * 但 JS 与物理还在跑，看起来就像「空间分布不生效」。挂在 renderer.device.lost 上提示刷新。
 	 */
 	var deviceWatch = { attached: false, lostAt: '', reason: '' };
-	function watchDeviceLoss() {
+	/** 布局 tick 计数：用来判断「tick 到底有没有在跑」——Mac 上曾出现 tick 被暂停/节流，吸引看似无效。 */
+	var tickStats = { count: 0, lastTickAt: 0, selfDriven: 0 };
+	var spatialDriveRaf = 0;	function watchDeviceLoss() {
 		if (deviceWatch.attached) return;
 		var g = gObj();
 		var dev = g && g.renderer && g.renderer.device;
@@ -1455,8 +1457,21 @@
 		return s;
 	}
 
-	/** 软键索引；同名冲突（歧义）置空，宁可不匹配也不乱配。 */
-	function softIndex(graph) {
+	/** targets 里有多少能对上图节点（精确或软键）。 */
+	function countMatchedNodes() {
+		var g = gObj();
+		var graph = graphOf(g);
+		if (!graph) return 0;
+		var byName = nameIndex(graph);
+		var bySoft = softIndex(graph);
+		var n = 0;
+		Object.keys(forceTargets || {}).forEach(function (name) {
+			if (byName[name] || bySoft[softNameKey(name)]) n += 1;
+		});
+		return n;
+	}
+
+	/** 软键索引；同名冲突（歧义）置空，宁可不匹配也不乱配。 */	function softIndex(graph) {
 		var map = Object.create(null);
 		graph.activeNodeIds().forEach(function (id) {
 			var node = graph.getNode(id);
@@ -2103,6 +2118,8 @@
 		if (!layout.__ocisAttractorWrapped) {
 			var origTick = layout.tick.bind(layout);
 			layout.tick = function () {
+				tickStats.count += 1;
+				tickStats.lastTickAt = Date.now();
 				var freeOn = freeForceTypes && freeForceTypes.size > 0;
 				if (freeOn && freeForceSteps >= FREE_FORCE_MAX_STEPS) {
 					if (spatialActive) {
@@ -2176,6 +2193,7 @@
 
 	function stopSpatialAttract() {
 		spatialActive = false;
+		stopSpatialWatchdog();
 		restorePhysics();
 		unpinAllNodes();
 		clearFrozenNodes();
@@ -2198,8 +2216,40 @@
 		startPaintLoop();
 		hookAttractorTick();
 		applyHierarchicalAttractors();
+		startSpatialWatchdog();
 		setTimeout(fitGraphView, 80);
 		setTimeout(fitGraphView, 280);
+	}
+
+	/**
+	 * 看门狗：布局 tick 停了（力导暂停、tab 节流、Mac 上 GPU 循环异常）就自己驱动吸引。
+	 * 否则 placeShpAnchors 挂在 tick 上，名字全对上也一动不动——这正是「空间分布开了没反应」的主因之一。
+	 */
+	function startSpatialWatchdog() {
+		if (spatialDriveRaf) return;
+		function loop() {
+			spatialDriveRaf = 0;
+			if (!spatialActive) return;
+			if (Date.now() - (tickStats.lastTickAt || 0) > 400) {
+				placeShpAnchors();
+				applyHierarchicalAttractors();
+				var g = gObj();
+				var graph = graphOf(g);
+				if (graph) {
+					graph.dirtyNodes = true;
+					graph.dirtyEdges = true;
+				}
+				if (g && typeof g.markDirty === 'function') g.markDirty();
+				tickStats.selfDriven += 1;
+			}
+			spatialDriveRaf = requestAnimationFrame(loop);
+		}
+		spatialDriveRaf = requestAnimationFrame(loop);
+	}
+
+	function stopSpatialWatchdog() {
+		if (spatialDriveRaf) cancelAnimationFrame(spatialDriveRaf);
+		spatialDriveRaf = 0;
 	}
 
 	function ensureOverlay() {
@@ -2558,6 +2608,14 @@
 			rebuildMapped();
 			syncToggleUi();
 
+			var matched = countMatchedNodes();
+			var targetCount = Object.keys(forceTargets || {}).length;
+			spatialToast(
+				matched
+					? ('空间分布已开：命中 ' + matched + '/' + targetCount + ' 个目标')
+					: ('空间分布已开，但 0/' + targetCount + ' 命中：目标名与节点名对不上（见 __ocisSpatial.diag()）'),
+				!matched
+			);
 			var tip =
 				'层级吸引中：SHP→节制→渠段→内边界 · 闸 ' + Object.keys(forceTargets || {}).length +
 				' · type4=' + typed +
@@ -2921,19 +2979,15 @@
 		diag: function () {
 			var g = gObj();
 			var graph = g && typeof g.getGraph === 'function' ? g.getGraph() : null;
-			var matchedNodes = 0;
-			if (graph) {
-				var byName = nameIndex(graph);
-				var bySoft = softIndex(graph);
-				Object.keys(forceTargets || {}).forEach(function (name) {
-					if (byName[name] || bySoft[softNameKey(name)]) matchedNodes += 1;
-				});
-			}
+			var matchedNodes = countMatchedNodes();
 			return {
 				active: spatialActive,
 				busy: busy,
 				targets: Object.keys(forceTargets || {}).length,
 				matchedNodes: matchedNodes,
+				ticks: tickStats.count,
+				tickAgeMs: tickStats.lastTickAt ? (Date.now() - tickStats.lastTickAt) : null,
+				selfDriven: tickStats.selfDriven,
 				mappedShp: mappedShp ? mappedShp.length : 0,
 				rawShpAll: rawShpAll ? rawShpAll.length : 0,
 				rawGateGis: rawGateGis ? Object.keys(rawGateGis).length : 0,
