@@ -37,6 +37,51 @@
 	var selectedStrengthType = 'type-4';
 
 	var busy = false;
+	/** 最近一次 SHP 底图/空间布局失败的原因与地址，供页面提示与 __ocisSpatial.diag() 查。 */
+	var lastShpError = '';
+	var lastShpUrl = '';
+	var lastSpatialError = '';
+
+	/**
+	 * 页内提示条（不用 alert，不打断操作）。失败信息不能只进 console.warn：
+	 * Windows 上一切正常时没人看控制台，Mac 上「点了没反应」就查不出原因。
+	 */
+	function spatialToast(msg, bad) {		var box = document.getElementById('ocisSpatialToast');
+		if (!box) {
+			box = document.createElement('div');
+			box.id = 'ocisSpatialToast';
+			box.style.cssText = 'position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:12000;' +
+				'max-width:72vw;padding:8px 14px;border-radius:10px;color:#fff;display:none;' +
+				'font:12px/1.5 "Source Sans 3","Microsoft YaHei",sans-serif;' +
+				'box-shadow:0 10px 26px -14px rgba(0,0,0,.65);pointer-events:none;';
+			document.body.appendChild(box);
+		}
+		box.textContent = String(msg || '');
+		box.style.background = bad ? 'rgba(185,28,28,.95)' : 'rgba(30,41,59,.95)';
+		box.style.display = 'block';
+		clearTimeout(spatialToast._t);
+		spatialToast._t = setTimeout(function () { box.style.display = 'none'; }, bad ? 9000 : 4000);
+	}
+
+	/**
+	 * WebGPU 设备丢失（macOS 双显卡切换、休眠唤醒后常见）：canvas 会冻住不动，
+	 * 但 JS 与物理还在跑，看起来就像「空间分布不生效」。挂在 renderer.device.lost 上提示刷新。
+	 */
+	var deviceWatch = { attached: false, lostAt: '', reason: '' };
+	function watchDeviceLoss() {
+		if (deviceWatch.attached) return;
+		var g = gObj();
+		var dev = g && g.renderer && g.renderer.device;
+		if (!dev || !dev.lost || typeof dev.lost.then !== 'function') return;
+		deviceWatch.attached = true;
+		dev.lost.then(function (info) {
+			deviceWatch.lostAt = new Date().toISOString();
+			deviceWatch.reason = String((info && info.reason) || 'unknown');
+			console.error('WebGPU device lost', info);
+			spatialToast('WebGPU 设备丢失（' + deviceWatch.reason + '）：画面会冻结，请刷新页面', true);
+		});
+	}
+
 	/** @type {{minX:number,maxX:number,minY:number,maxY:number,cx:number,cy:number,w:number,h:number}|null} */
 	var initialBBox = null;
 	/** Frozen force-layout AABB — only used for default scaleCenter. */
@@ -639,9 +684,12 @@
 					'/api/graph-spatial-layout?case=' + encodeURIComponent(name) + '&_=' + Date.now(),
 					{ cache: 'no-store' }
 				);
+				lastShpUrl = '/api/graph-spatial-layout?case=' + name;
 				var data = await resp.json();
 				if (!resp.ok || !data || data.error) {
-					console.warn('SHP layer load failed', data && data.error);
+					lastShpError = 'HTTP ' + resp.status + (data && data.error ? ' · ' + data.error : '');
+					console.warn('SHP layer load failed', resp.status, data && data.error, lastShpUrl);
+					spatialToast('空间分布：取 SHP 底图失败（' + lastShpError + '），再点按钮会重试', true);
 					return false;
 				}
 				rawShpAll = [];
@@ -682,7 +730,9 @@
 				console.log('SHP layer ready', mappedShp.length, 'pts', initialBBox);
 				return mappedShp.length > 0;
 			} catch (err) {
-				console.warn('SHP layer load error', err);
+				lastShpError = (err && err.message) ? err.message : String(err);
+				console.warn('SHP layer load error', err, lastShpUrl);
+				spatialToast('空间分布：SHP 底图加载出错（' + lastShpError + '）', true);
 				return false;
 			} finally {
 				shpLoadPromise = null;
@@ -1923,6 +1973,8 @@
 					targets: Object.keys(anchors).slice(0, 8),
 					sampleNodeNames: Object.keys(nameIndex(graph)).slice(0, 8)
 				});
+				spatialToast('空间分布已开，但没有任何节点对上 SHP 目标（目标 ' +
+					Object.keys(anchors).length + ' 个）——多半是闸名对不上，见控制台', true);
 				applyHierarchicalAttractors._warned = true;
 			}
 		}
@@ -2406,9 +2458,10 @@
 				'/api/graph-spatial-layout?case=' + encodeURIComponent(name) + '&_=' + Date.now(),
 				{ cache: 'no-store' }
 			);
+			lastShpUrl = '/api/graph-spatial-layout?case=' + name;
 			var data = await resp.json();
 			if (!resp.ok || !data || data.error) {
-				throw new Error((data && data.error) || ('HTTP ' + resp.status));
+				throw new Error('HTTP ' + resp.status + (data && data.error ? ' · ' + data.error : ''));
 			}
 			var raw = data.targets || data.positions;
 			if (!raw || typeof raw !== 'object' || !Object.keys(raw).length) {
@@ -2486,9 +2539,11 @@
 			var btn = document.getElementById('ocisSpatialLayout');
 			if (btn) btn.title = tip + '（再点一次停止吸引）';
 		} catch (err) {
-			console.warn('spatial layout failed', err);
+			lastSpatialError = (err && err.message) ? err.message : String(err);
+			console.warn('spatial layout failed', err, lastShpUrl);
 			stopSpatialAttract();
-			alert('空间分布布局失败：' + (err && err.message ? err.message : String(err)));
+			spatialToast('空间分布布局失败：' + lastSpatialError, true);
+			alert('空间分布布局失败：' + lastSpatialError);
 		} finally {
 			setBusy(false);
 			if (spatialActive) setSpatialButtonActive(true);
@@ -2780,6 +2835,7 @@
 			captureInitialBBox(false);
 			hookAttractorTick();
 			applyStubAttraction();
+			watchDeviceLoss();
 			if (tries > 80) clearInterval(timer);
 		}, 250);
 
@@ -2823,6 +2879,33 @@
 		syncGpuSpringFromPositions: syncGpuSpringFromPositions,
 		stop: stopSpatialAttract,
 		isActive: function () { return spatialActive; },
+		/** 排障用：Mac/远端出问题时让用户跑 `copy(JSON.stringify(__ocisSpatial.diag()))`。 */
+		diag: function () {
+			var g = gObj();
+			var graph = g && typeof g.getGraph === 'function' ? g.getGraph() : null;
+			return {
+				active: spatialActive,
+				busy: busy,
+				targets: Object.keys(forceTargets || {}).length,
+				mappedShp: mappedShp ? mappedShp.length : 0,
+				rawShpAll: rawShpAll ? rawShpAll.length : 0,
+				rawGateGis: rawGateGis ? Object.keys(rawGateGis).length : 0,
+				nodes: graph && graph.positions ? Math.floor(graph.positions.length / 2) : 0,
+				bbox: initialBBox,
+				center: scaleCenter,
+				dpr: window.devicePixelRatio,
+				webgpu: !!navigator.gpu,
+				canvasPx: g && g.renderer && g.renderer.canvas
+					? { w: g.renderer.canvas.width, h: g.renderer.canvas.height, pr: g.renderer.pixelRatio }
+					: null,
+				lastShpUrl: lastShpUrl,
+				lastShpError: lastShpError,
+				lastSpatialError: lastSpatialError,
+				deviceWatched: deviceWatch.attached,
+				deviceLostAt: deviceWatch.lostAt,
+				deviceLostReason: deviceWatch.reason
+			};
+		},
 		resetScaleCenter: resetScaleCenter,
 		captureInitialBBox: captureInitialBBox,
 		getInitialBBox: function () { return initialBBox; },
