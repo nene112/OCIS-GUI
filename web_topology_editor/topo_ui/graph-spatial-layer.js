@@ -2224,7 +2224,10 @@
 				if (spatialActive) placeShpAnchors();
 				else retargetGravityToScaleCenter('force');
 				// 重合坐标会让 GraphGPU quadtree 递归爆栈，先错开再积分
-				if (spatialActive) separateCoincidentNodes(graph);
+				if (spatialActive) {
+					var tickGraph = graphOf(gObj());
+					if (tickGraph) separateCoincidentNodes(tickGraph);
+				}
 				var ret = 0;
 				try {
 					ret = origTick();

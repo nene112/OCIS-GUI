@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -712,7 +712,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261202-spatial62</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261202-spatial64</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2632,7 +2632,7 @@
   <script src="/canvas2d-fallback.js?v=7"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=63"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=64"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
   <script src="/topo_ui/graph-node-hovercard.js?v=13"></script>
   <script>
@@ -2677,6 +2677,24 @@
   <link rel="stylesheet" href="/css/opt-milp-dialog.css?v=20261119dock1">
   <script src="/js/jquery-3.4.1.min.js"></script>
   <script src="/js/jquery-ui.min.js"></script>
+  <script>
+  /* 对话框允许拖出窗口边界：默认不限制，但只要有人设过 containment 就会「卡在界面边界」。 */
+  (function ocisFreeDialogDrag() {
+    if (typeof jQuery === 'undefined') return;
+    jQuery(document).on('dialogopen', function (ev) {
+      var $d = jQuery(ev.target);
+      try {
+        var $w = $d.dialog('widget');
+        var drag = $w.data('ui-draggable') || ($w.draggable && $w.draggable('instance'));
+        if (drag && drag.option) {
+          drag.option('containment', false);
+          drag.option('scroll', false);
+        }
+        $w.css('position', 'fixed');
+      } catch (e) { /* ignore */ }
+    });
+  })();
+  </script>
   <script src="/js/echarts.min.js"></script>
   <script src="/js/nvChartTheme.js?v=20260923a"></script>
   <script src="/js/nvScheduleHeatmap.js?v=20261118year1"></script>
