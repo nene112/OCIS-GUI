@@ -677,7 +677,7 @@
 				: '用虚线显示吸引关系（SHP / 渠段 / 内边界）';
 		}
 		if (overlay) {
-			overlay.style.pointerEvents = showScaleCenter ? 'auto' : 'none';
+			overlay.style.pointerEvents = 'none'; // 覆盖层永不吃鼠标：否则会挡住画布拖动与节点悬浮卡片
 			overlay.style.display = overlayWanted() ? 'block' : 'none';
 		}
 	}
@@ -1605,6 +1605,12 @@
 			// 否则用户会以为被系统「自动取消了」。
 			spatialEndsAt = 0;
 			spatialPaused = true;
+			freezeSettledNodes(true); // 到点必须彻底钉住，任何情况下都不许再炸开
+			var pauseG = gObj();
+			if (pauseG && pauseG.layout) {
+				pauseG.layout.animated = false;
+				if (typeof pauseG.layout.stop === 'function') { try { pauseG.layout.stop(); } catch (eStop) { /* ignore */ } }
+			}
 			spatialToast('空间分布：已到设置的 ' + readDuration() + ' s，运动暂停（仍是开启状态，再点按钮才会关闭）', false);
 			return 0;
 		}
@@ -2447,7 +2453,7 @@
 		// Keep above topo-live-overlay (z=6) and graph canvas.
 		overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:12;display:' +
 			(overlayWanted() ? 'block' : 'none');
-		overlay.style.pointerEvents = showScaleCenter ? 'auto' : 'none';
+		overlay.style.pointerEvents = 'none'; // 覆盖层永不吃鼠标：否则会挡住画布拖动与节点悬浮卡片
 		if (overlay.parentElement !== host) host.appendChild(overlay);
 		else if (host.lastElementChild !== overlay) host.appendChild(overlay); // restack on top
 		octx = overlay.getContext('2d');
@@ -2640,6 +2646,7 @@
 
 	function loopPaint() {
 		paintOverlay();
+		syncCenterHandle();
 		if (!overlayWanted()) {
 			raf = 0;
 			if (overlay) overlay.style.display = 'none';
@@ -2654,6 +2661,44 @@
 		raf = requestAnimationFrame(loopPaint);
 	}
 
+	/**
+	 * 缩放中心手柄：独立 DOM 元素，只有它接收指针事件。
+	 * 覆盖层本身 pointer-events:none，否则整块画布拖不动、节点悬浮卡片也不出。
+	 */
+	var centerHandle = null;
+	function ensureCenterHandle() {
+		if (centerHandle) return centerHandle;
+		var host = overlay && overlay.parentElement;
+		if (!host) return null;
+		centerHandle = document.getElementById('ocis-scale-center-handle');
+		if (!centerHandle) {
+			centerHandle = document.createElement('div');
+			centerHandle.id = 'ocis-scale-center-handle';
+			centerHandle.title = '拖动缩放中心';
+			centerHandle.style.cssText = 'position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;' +
+				'border-radius:50%;border:2px solid rgba(56,189,248,.95);background:rgba(56,189,248,.18);' +
+				'cursor:move;z-index:13;display:none;touch-action:none;';
+			host.appendChild(centerHandle);
+			centerHandle.addEventListener('pointerdown', onOverlayPointerDown);
+			window.addEventListener('pointermove', onOverlayPointerMove);
+			window.addEventListener('pointerup', onOverlayPointerUp);
+		}
+		return centerHandle;
+	}
+
+	function syncCenterHandle() {
+		if (!showScaleCenter || !scaleCenter) {
+			if (centerHandle) centerHandle.style.display = 'none';
+			return;
+		}
+		var h = ensureCenterHandle();
+		if (!h || !overlay) return;
+		var sc = worldToCss(scaleCenter.x, scaleCenter.y);
+		if (!sc || !isFinite(sc[0]) || !isFinite(sc[1])) { h.style.display = 'none'; return; }
+		h.style.display = 'block';
+		h.style.left = Math.round(sc[0]) + 'px';
+		h.style.top = Math.round(sc[1]) + 'px';
+	}
 	function onOverlayPointerDown(ev) {
 		if (!showScaleCenter || !scaleCenter) return;
 		var rect = overlay.getBoundingClientRect();
@@ -2664,7 +2709,7 @@
 		var dx = cssX - sc[0], dy = cssY - sc[1];
 		if (dx * dx + dy * dy > 20 * 20) return;
 		dragCenter = { ox: cssX, oy: cssY };
-		overlay.setPointerCapture(ev.pointerId);
+		try { (ev.currentTarget || overlay).setPointerCapture(ev.pointerId); } catch (eCap) { /* ignore */ }
 		ev.preventDefault();
 		ev.stopPropagation();
 	}
@@ -2684,7 +2729,7 @@
 	function onOverlayPointerUp(ev) {
 		if (!dragCenter) return;
 		dragCenter = null;
-		try { overlay.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+		try { (ev.currentTarget || overlay).releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
 	}
 
 	async function runSpatial() {
