@@ -241,6 +241,68 @@
 		raf = requestAnimationFrame(paint);
 	}
 
+	/**
+	 * 边界重建：按「有实测的分水口」→ 最小供水网络 → SLP 求解完整边界流量方案。
+	 * 服务端是 POST /api/opt-milp/prebuild-boundary（非 dryRun）：取数、写需水表、
+	 * 跑 solver_type=3、轮询到结束，返回 action_* 的完整方案预览。
+	 */
+	function runBoundaryRebuild() {
+		var caseN = caseName();
+		if (!caseN) { setStatus('先打开一个案例', true); return; }
+		var startEl = document.getElementById('ocisObsqStart');
+		var endEl = document.getElementById('ocisObsqEnd');
+		var start = startEl && startEl.value ? startEl.value + ' 00:00:00' : '';
+		var end = endEl && endEl.value ? endEl.value + ' 23:59:59' : '';
+		var btn = document.getElementById('ocisObsqBoundaryBtn');
+		if (btn) { btn.disabled = true; btn.textContent = '求解中…'; }
+		setStatus('边界重建：按实测分水口建网络并求解 SLP…', false);
+		var done = function () {
+			if (btn) { btn.disabled = false; btn.textContent = '边界重建'; }
+		};
+		fetch('/api/opt-milp/prebuild-boundary', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ case: caseN, start: start, end: end, stepSec: 3600, timeoutSec: 900 })
+		}).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+			.then(function (pack) {
+				var res = pack.body || {};
+				if (!pack.ok || res.ok === false) {
+					throw new Error(res.error || res.job && res.job.error || ('HTTP 失败'));
+				}
+				// 套用这次求解所用的网络（与「最小供水网络」按钮同一套图层）
+				var msUp = res.minSupply || {};
+				var pools = msUp.selectedPools || msUp.poolSources || [];
+				var nodes = msUp.selectedNodes || (Array.isArray(msUp.nodes) ? msUp.nodes : []);
+				if (nodes.length && window.OcisMinSupply && typeof window.OcisMinSupply.applyNetwork === 'function') {
+					var set = Object.create(null);
+					nodes.forEach(function (n) { set[n] = true; });
+					state.minSupply = { on: true, nodes: set, pools: pools.length };
+					window.OcisMinSupply.applyNetwork(
+						{ caseName: caseN, poolSources: pools, nodes: nodes },
+						{ summary: '边界重建：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点' }
+					);
+					try {
+						sessionStorage.setItem('ocisMinSupplySelection', JSON.stringify({
+							caseName: caseN, poolSources: pools, nodes: nodes
+						}));
+					} catch (e) { /* ignore */ }
+				}
+				var pv = res.preview || {};
+				var nGate = pv.columns ? pv.columns.length : (pv.nonZeroColumns || 0);
+				var nTime = pv.times ? pv.times.length : 0;
+				var file = (pv.file || res.job && res.job.file || '').replace(/^.*[\\/]/, '');
+				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' +
+					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）', false);
+				if (window.console && console.log) {
+					console.log('[obsq] 边界重建结果', res);
+				}
+			})
+			.catch(function (err) {
+				setStatus('边界重建失败：' + ((err && err.message) || err), true);
+			})
+			.then(done, done);
+	}
+
 	/* ---------- dialog ---------- */
 
 	function fmtDate(d) {
@@ -299,7 +361,7 @@
 					{ caseName: caseN, poolSources: pools, nodes: nodes },
 					{ summary: '实测最小供水网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点' }
 				);
-				if (typeof layer.setShowOutside === 'function') layer.setShowOutside(false);
+
 			}
 			// 同步给优化调度：同一网络直接跑 SLP，结果也只展示这个网络
 			try {
@@ -348,6 +410,7 @@
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
+			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
@@ -356,6 +419,10 @@
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
 			state.paint = !!ev.target.checked;
+		});
+		dlg.querySelector('#ocisObsqBoundaryBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			runBoundaryRebuild();
 		});
 		dlg.querySelector('#ocisObsqMinSupplyBtn').addEventListener('click', function (ev) {
 			ev.stopPropagation();
