@@ -259,11 +259,27 @@
 		var done = function () {
 			if (btn) { btn.disabled = false; btn.textContent = '边界重建'; }
 		};
+		// 分块重建时轮询进度，状态栏显示「分块重建 2/5」
+		var progressTimer = null;
+		var startProgressPoll = function () {
+			if (progressTimer) return;
+			progressTimer = setInterval(function () {
+				fetch('/api/opt-milp/reconstruct-progress').then(function (r) { return r.json(); }).then(function (p) {
+					var pr = (p && p.progress) || {};
+					if (pr.active) {
+						setStatus('边界重建：' + (pr.message || '分块重建中…'), false);
+					}
+				}).catch(function () { /* ignore */ });
+			}, 2500);
+		};
+		var stopProgressPoll = function () {
+			if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+		};
 		fetch('/api/opt-milp/prebuild-boundary', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ case: caseN, start: start, end: end, stepSec: 3600, timeoutSec: 900 })
-		}).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+		}).then(function (r) { startProgressPoll(); return r; }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
 			.then(function (pack) {
 				var res = pack.body || {};
 				if (!pack.ok || res.ok === false) {
@@ -301,13 +317,16 @@
 						if (/action(_3)?(_td)?\.csv$/i.test(String(files[fj]))) { relFile = String(files[fj]); break; }
 					}
 				}
-				if (!relFile && res.preview && res.preview.file) relFile = 'opt_milp/' + res.preview.file;
+				if (!relFile && res.preview && (res.preview.rel || res.preview.file)) {
+					relFile = res.preview.rel || ('opt_milp/' + res.preview.file);
+				}
 				state.lastRebuildFile = relFile;
 				var pv = res.preview || {};
 				var nGate = pv.columns ? pv.columns.length : (pv.nonZeroColumns || 0);
 				var nTime = pv.times ? pv.times.length : 0;
 				var file = (pv.file || res.job && res.job.file || '').replace(/^.*[\\/]/, '');
-				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' +
+				var blockInfo = (res.blocks && res.blocks.count) ? ('，分块 ' + res.blocks.count + ' × ' + res.blocks.blockHours + 'h') : '';
+				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' + blockInfo +
 					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）', false);
 				if (window.console && console.log) {
 					console.log('[obsq] 边界重建结果', res);
@@ -316,6 +335,7 @@
 			.catch(function (err) {
 				setStatus('边界重建失败：' + ((err && err.message) || err), true);
 			})
+			.then(function () { stopProgressPoll(); }, function () { stopProgressPoll(); })
 			.then(done, done);
 	}
 
