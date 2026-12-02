@@ -75,7 +75,9 @@
 	var tickStats = { count: 0, lastTickAt: 0, selfDriven: 0 };
 	var spatialDriveRaf = 0;
 	/** 设置里「运动时长」到点时间；0 = 不限制。 */
-	var spatialEndsAt = 0;	function watchDeviceLoss() {
+	var spatialEndsAt = 0;
+	/** 时长到点只暂停运动，不取消空间分布（手动开启后不允许自动关闭）。 */
+	var spatialPaused = false;	function watchDeviceLoss() {
 		if (deviceWatch.attached) return;
 		var g = gObj();
 		var dev = g && g.renderer && g.renderer.device;
@@ -1597,9 +1599,11 @@
 			return 0;
 		}
 		if (spatialEndsAt && Date.now() > spatialEndsAt) {
+			// 只暂停运动，不取消空间分布：手动激活后它必须一直保持开启（按钮仍是高亮），
+			// 否则用户会以为被系统「自动取消了」。
 			spatialEndsAt = 0;
-			stopSpatialAttract();
-			spatialToast('空间分布：已到设置的 ' + readDuration() + ' s，停止运动', false);
+			spatialPaused = true;
+			spatialToast('空间分布：已到设置的 ' + readDuration() + ' s，运动暂停（仍是开启状态，再点按钮才会关闭）', false);
 			return 0;
 		}
 		var g = gObj();
@@ -2065,7 +2069,7 @@
 	 *   4. 内边界 → 渠段短环
 	 */
 	function applyHierarchicalAttractors() {
-		if (!spatialActive) return 0;
+		if (!spatialActive || spatialPaused) return 0;
 		var g = gObj();
 		var graph = graphOf(g);
 		if (!g || !graph) return 0;
@@ -2290,6 +2294,7 @@
 
 	function stopSpatialAttract() {
 		spatialActive = false;
+		spatialPaused = false;
 		stopSpatialWatchdog();
 		restorePhysics();
 		unpinAllNodes();
@@ -2321,6 +2326,7 @@
 
 	function startSpatialAttract() {
 		spatialActive = true;
+		spatialPaused = false;
 		// 自由力导会把勾选类型的节点从 SHP 吸引里排除（allowFreeForce 直接跳过），
 		// 它又是持久化的——用户上次开过就会让「空间分布」看起来完全无效。开空间分布时先关掉。
 		if (freeForceTypes && freeForceTypes.size > 0) {
@@ -3170,6 +3176,7 @@
 			var matchedNodes = countMatchedNodes();
 			return {
 				active: spatialActive,
+				paused: spatialPaused,
 				busy: busy,
 				targets: Object.keys(forceTargets || {}).length,
 				matchedNodes: matchedNodes,
