@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -653,6 +653,15 @@
   }
   .ocis-obsq-chart{height:240px;width:100%}
   .ocis-obsq-dlg--chart .ocis-constraint-scroll{max-height:26vh}
+  .ocis-obsq-reconbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 12px 2px}
+  .ocis-obsq-reconlabel{font-size:12px;color:var(--text-dim,#666);white-space:nowrap}
+  .ocis-obsq-reconbar select{
+    min-width:180px;max-width:52%;padding:3px 6px;border-radius:8px;
+    border:1px solid var(--border,rgba(0,0,0,.16));font:inherit;background:#fff;color:#1c1d27;
+  }
+  body.dark .ocis-obsq-reconbar select{background:#1c1d26;border-color:rgba(255,255,255,.16);color:#e8e8ef}
+  #ocisObsqReconHint{flex:1 1 140px;font-size:12px;color:var(--text-dim,#666)}
+  #ocisObsqReconHint.is-bad{color:#b42318}
   .ocis-sched-dlg{font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif}
   .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:#8b949e}
   .ocis-sched-scroll{max-height:46vh;overflow:auto}
@@ -2746,7 +2755,7 @@
   <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
   <script src="/topo_ui/graph-min-supply-manager.js?v=2"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=13"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=14"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=6"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 

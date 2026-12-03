@@ -70,7 +70,20 @@
 		ready: false,
 		frame: 0,
 		// 最小供水网络高亮：由实测数据算出的节点集合（模拟量名 → true）
-		minSupply: { on: false, nodes: Object.create(null) }
+		minSupply: { on: false, nodes: Object.create(null) },
+		// 边界重建结果：下拉选中的 result_opt 文件、已解析的方案、是否叠加到过程线
+		recon: {
+			rel: '',
+			active: false,
+			plan: null,
+			planRel: '',
+			pending: null,
+			pendingRel: '',
+			files: [],
+			column: ''
+		},
+		selectedNode: '',
+		lastObs: null
 	};
 
 	var overlay = null;
@@ -317,6 +330,10 @@
 						if (/action(_3)?(_td)?\.csv$/i.test(String(files[fj]))) { relFile = String(files[fj]); break; }
 					}
 				}
+				// 分块重建只回一个合并后的 action_reconstruct_*.csv，也认它
+				if (!relFile && files.length && /reconstruct/i.test(String(files[0]))) {
+					relFile = String(files[0]);
+				}
 				if (!relFile && res.preview && (res.preview.rel || res.preview.file)) {
 					relFile = res.preview.rel || ('opt_milp/' + res.preview.file);
 				}
@@ -328,6 +345,8 @@
 				var blockInfo = (res.blocks && res.blocks.count) ? ('，分块 ' + res.blocks.count + ' × ' + res.blocks.blockHours + 'h') : '';
 				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' + blockInfo +
 					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）', false);
+				// 新结果自动进下拉框并选中（分块重建优先用合并后的文件）
+				refreshReconFiles((res.job && res.job.files && res.job.files[0]) || relFile || '');
 				if (window.console && console.log) {
 					console.log('[obsq] 边界重建结果', res);
 				}
@@ -339,12 +358,13 @@
 			.then(done, done);
 	}
 
-	/** 结果预览：把最近一次边界重建的完整流量方案画出来（只画当前网络的节点）。 */
-	/** 结果预览：直接复用「优化调度」的预览（previewPlan → 热图 + 满足度），与那边完全一致。 */
+	/** 结果预览：直接复用「优化调度」的预览（previewPlan → 热图 + 满足度），与那边完全一致。
+	 *  预览对象跟随「重建结果」下拉框；没选过就退回最近一次边界重建的结果。 */
 	function previewRebuild() {
-		var rel = state.lastRebuildFile || '';
+		var sel = document.getElementById('ocisObsqReconSelect');
+		var rel = (sel && sel.value) || state.recon.rel || state.lastRebuildFile || '';
 		if (!rel) {
-			setStatus('还没有可预览的方案：先点「边界重建」', true);
+			setStatus('还没有可预览的方案：先点「边界重建」，或在下拉框选一个重建结果', true);
 			return;
 		}
 		if (window.NVOptMilp && typeof window.NVOptMilp.previewPlan === 'function') {
@@ -353,6 +373,244 @@
 			return;
 		}
 		setStatus('预览组件未加载（nvOptMilp）', true);
+	}
+
+	/* ---------- 重建结果下拉 + 重建效果分析 ---------- */
+
+	/** 叠加到过程线的重建流量颜色（与实测流量蓝、水深红都区分开）。 */
+	var RECON_COLOR = '#f59e0b';
+
+	function setReconHint(text, bad) {
+		var el = document.getElementById('ocisObsqReconHint');
+		if (!el) return;
+		el.textContent = text || '';
+		el.classList.toggle('is-bad', !!bad);
+	}
+
+	function checkName(ms) {
+		var d = new Date(Number(ms));
+		if (!isFinite(d.getTime())) return '';
+		function p2(v) { return (v < 10 ? '0' : '') + v; }
+		return (d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+	}
+
+	function updateReconBtn() {
+		var btn = document.getElementById('ocisObsqReconBtn');
+		var sel = document.getElementById('ocisObsqReconSelect');
+		if (!btn) return;
+		var has = !!(sel && sel.value);
+		btn.disabled = !has;
+		btn.textContent = (state.recon.active && has) ? '取消分析' : '重建效果分析';
+	}
+
+	/** 拉 result_opt 里的重建结果（action_reconstruct_* / block_reconstruct_* / action_td_reconstruct-*）。
+	 *  新文件在前；preferred 命中就选中它，否则选最新一个。 */
+	function refreshReconFiles(preferred) {
+		var sel = document.getElementById('ocisObsqReconSelect');
+		var name = caseName();
+		if (!sel) return Promise.resolve();
+		if (!name) {
+			sel.innerHTML = '';
+			sel.appendChild(new Option('（未打开案例）', ''));
+			state.recon.files = [];
+			updateReconBtn();
+			return Promise.resolve();
+		}
+		return fetch('/api/schedule-files?case=' + encodeURIComponent(name) + '&dir=result_opt')
+			.then(function (res) { return res.json(); })
+			.then(function (data) {
+				var files = ((data && data.files) || []).filter(function (f) {
+					return f && f.rel && /reconstruct/i.test(String(f.name || ''));
+				});
+				state.recon.files = files;
+				sel.innerHTML = '';
+				if (!files.length) {
+					sel.appendChild(new Option('（result_opt 里没有重建结果）', ''));
+					state.recon.rel = '';
+					updateReconBtn();
+					setReconHint('');
+					return;
+				}
+				files.forEach(function (f) {
+					var label = String(f.name || f.rel);
+					if (f.tag) label += ' · ' + f.tag;
+					if (f.mtime) label += ' · ' + checkName(f.mtime);
+					sel.appendChild(new Option(label, f.rel));
+				});
+				var want = preferred || state.recon.rel || state.lastRebuildFile || '';
+				var idx = -1;
+				for (var i = 0; i < sel.options.length; ++i) {
+					if (sel.options[i].value === want) { idx = i; break; }
+				}
+				sel.selectedIndex = idx >= 0 ? idx : 0;
+				state.recon.rel = sel.value;
+				updateReconBtn();
+			})
+			.catch(function () {
+				sel.innerHTML = '';
+				sel.appendChild(new Option('（读取重建结果失败）', ''));
+				state.recon.rel = '';
+				updateReconBtn();
+			});
+	}
+
+	function onReconSelectChange() {
+		var sel = document.getElementById('ocisObsqReconSelect');
+		if (!sel) return;
+		state.recon.rel = sel.value || '';
+		state.recon.plan = null;
+		state.recon.planRel = '';
+		state.recon.column = '';
+		updateReconBtn();
+		if (state.recon.active && state.recon.rel) {
+			applyRecon(state.recon.rel);
+		} else if (state.recon.active) {
+			state.recon.active = false;
+			updateReconBtn();
+			setReconHint('');
+			if (state.lastObs) paintObsChart();
+		}
+	}
+
+	/** 读 /api/schedule-plan（和热图预览同一条解析链路），按 rel 缓存，切文件才重读。 */
+	function loadReconPlan(rel) {
+		var recon = state.recon;
+		if (recon.planRel === rel && recon.plan) return Promise.resolve(recon.plan);
+		if (recon.pendingRel === rel && recon.pending) return recon.pending;
+		var url = '/api/schedule-plan?case=' + encodeURIComponent(caseName()) +
+			'&file=' + encodeURIComponent(rel);
+		recon.pendingRel = rel;
+		recon.pending = fetch(url)
+			.then(function (res) { return res.json(); })
+			.then(function (plan) {
+				if (!plan || plan.error) throw new Error((plan && (plan.error || plan.hint)) || '读取失败');
+				recon.plan = plan;
+				recon.planRel = rel;
+				recon.pending = null;
+				recon.pendingRel = '';
+				return plan;
+			})
+			.catch(function (err) {
+				recon.pending = null;
+				recon.pendingRel = '';
+				throw err;
+			});
+		return recon.pending;
+	}
+
+	/** 名字归一化：全角/半角、空白差异都不算差异（站名与模型节点名常不一致）。 */
+	function normName(s) {
+		var t = String(s == null ? '' : s);
+		if (t.normalize) {
+			try { t = t.normalize('NFKC'); } catch (e) { /* ignore */ }
+		}
+		return t.replace(/[\s\u3000]+/g, '').trim();
+	}
+
+	function stripGateSuffix(s) {
+		return normName(s).replace(/(节制闸|分水闸|进水闸|退水闸|泄水闸|闸|口部|渠首|站)$/, '');
+	}
+
+	/** 模型节点/实测站名 → 重建方案里的列名（先精确，再忽略“闸/口部”等尾缀）。 */
+	function reconColumnOf(plan, node, station) {
+		var cols = (plan && plan.columns) || [];
+		if (!cols.length) return '';
+		var exact = Object.create(null);
+		var loose = Object.create(null);
+		cols.forEach(function (c) {
+			var k = normName(c);
+			if (exact[k] == null) exact[k] = c;
+			var s = stripGateSuffix(c);
+			if (s && loose[s] == null) loose[s] = c;
+		});
+		var cands = [node, station];
+		var i;
+		for (i = 0; i < cands.length; ++i) {
+			var k = normName(cands[i]);
+			if (k && exact[k]) return exact[k];
+		}
+		for (i = 0; i < cands.length; ++i) {
+			var s = stripGateSuffix(cands[i]);
+			if (s && loose[s]) return loose[s];
+		}
+		return '';
+	}
+
+	/** CSV 里的 "2025-05-01 00:00" 按观测过程线的口径编码（wall clock as UTC，与 obsTopoQuality.tsToMs 一致）。 */
+	function naiveMs(label) {
+		var m = String(label == null ? '' : label).match(
+			/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+		if (!m) return NaN;
+		return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+			Number(m[4]), Number(m[5]), Number(m[6] || 0));
+	}
+
+	/** 方案里某一列 → ECharts 时间轴用的 [ms, 值] 点集。 */
+	function reconPoints(plan, column) {
+		var vals = (plan && plan.series && plan.series[column]) || [];
+		var labels = (plan && plan.timeLabels) || [];
+		var times = (plan && plan.times) || [];
+		var t0 = plan && plan.t0 ? Date.parse(plan.t0) : NaN;
+		var out = [];
+		for (var i = 0; i < vals.length; ++i) {
+			var v = vals[i];
+			if (v == null || !isFinite(Number(v))) continue;
+			var ms = naiveMs(labels[i]);
+			if (!isFinite(ms) && isFinite(t0) && isFinite(times[i])) ms = t0 + Number(times[i]) * 1000;
+			if (!isFinite(ms)) continue;
+			out.push([ms, Number(v)]);
+		}
+		return out;
+	}
+
+	function applyRecon(rel) {
+		state.recon.rel = rel;
+		setReconHint('读取重建结果：' + String(rel).split('/').pop() + '…', false);
+		return loadReconPlan(rel).then(function () {
+			state.recon.active = true;
+			updateReconBtn();
+			if (state.lastObs) {
+				paintObsChart();
+				reportReconHint();
+			} else if (state.selectedNode) {
+				showSeries(state.selectedNode);
+			} else {
+				setReconHint('先点表格里的一行节点，打开过程线后再分析', true);
+			}
+		}).catch(function (err) {
+			state.recon.active = false;
+			updateReconBtn();
+			setReconHint('读取重建结果失败：' + ((err && err.message) || err), true);
+		});
+	}
+
+	function reportReconHint() {
+		var recon = state.recon;
+		if (!recon.active || !recon.rel) return;
+		var leaf = String(recon.rel).split('/').pop();
+		if (recon.column) {
+			setReconHint('已叠加 ' + leaf + ' · 列「' + recon.column + '」', false);
+		} else if (state.lastObs) {
+			setReconHint('重建结果里没有节点「' + state.lastObs.node + '」的列，换一个结果再试', true);
+		}
+	}
+
+	function analyzeRecon() {
+		var sel = document.getElementById('ocisObsqReconSelect');
+		var rel = (sel && sel.value) || state.recon.rel;
+		if (!rel) {
+			setReconHint('先在下拉框选择重建结果', true);
+			return;
+		}
+		if (state.recon.active && state.recon.rel === rel) {
+			state.recon.active = false;
+			state.recon.column = '';
+			updateReconBtn();
+			setReconHint('已取消重建叠加：' + String(rel).split('/').pop(), false);
+			if (state.lastObs) paintObsChart();
+			return;
+		}
+		applyRecon(rel);
 	}
 	/* ---------- dialog ---------- */
 
@@ -457,6 +715,12 @@
 			'<button type="button" id="ocisObsqChartClose" title="关闭过程线">✕</button></div>' +
 			'<div class="ocis-obsq-chart" id="ocisObsqChart"></div>' +
 			'</div>' +
+			'<div class="ocis-obsq-reconbar" id="ocisObsqReconBar">' +
+			'<span class="ocis-obsq-reconlabel">重建结果</span>' +
+			'<select id="ocisObsqReconSelect" title="result_opt 里的边界重建结果（新的在前）：结果预览与重建效果分析都用它"><option value="">（未加载）</option></select>' +
+			'<button type="button" id="ocisObsqReconBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建结果的流量过程叠加到当前节点的实测过程线上">重建效果分析</button>' +
+			'<span id="ocisObsqReconHint"></span>' +
+			'</div>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
@@ -501,11 +765,17 @@
 			if (!tr) return;
 			var name = tr.getAttribute('data-node');
 			setStatus('已选：' + name, false);
+			state.selectedNode = name;
 			flashNode(name);
 			showSeries(name);
 		});
 		dlg.querySelector('#ocisObsqChartClose').addEventListener('click', function () {
 			hideSeries();
+		});
+		dlg.querySelector('#ocisObsqReconSelect').addEventListener('change', onReconSelectChange);
+		dlg.querySelector('#ocisObsqReconBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			analyzeRecon();
 		});
 
 		if (typeof jQuery === 'undefined') return;
@@ -670,16 +940,17 @@
 		var names = [];
 		series.forEach(function (s) {
 			var label = s.label + (s.unit ? ' (' + s.unit + ')' : '');
-			var color = s.metric === 'flow' ? FLOW_COLOR : LEVEL_COLOR;
+			var color = s.color || (s.metric === 'flow' ? FLOW_COLOR : LEVEL_COLOR);
 			names.push(label);
 			lines.push({
 				name: label,
 				type: 'line',
 				showSymbol: false,
 				sampling: 'lttb',
-				lineStyle: { width: 1.2, color: color },
+				lineStyle: { width: s.width || 1.2, color: color, type: s.dashed ? 'dashed' : 'solid' },
 				itemStyle: { color: color },
 				connectNulls: false,
+				// 重建流量叠在实测流量上，共用左轴（m³/s）
 				yAxisIndex: s.metric === 'flow' ? 0 : 1,
 				data: s.points.map(function (p) { return [p[0], p[1]]; })
 			});
@@ -774,25 +1045,66 @@
 					throw new Error((data && (data.error || data.hint)) || '该站没有可画的过程线');
 				}
 				state.chart.hideLoading();
-				state.chart.setOption(chartOption(data.series, !!data.levelAbsolute), true);
-				if (title) {
-					title.textContent = item.node + ' ← ' + item.station +
+				state.lastObs = {
+					node: nodeName,
+					item: item,
+					data: data,
+					baseTitle: item.node + ' ← ' + item.station +
 						'（' + data.window.start.slice(0, 10) + ' ~ ' + data.window.end.slice(0, 10) + ' · ' +
 						data.rows + ' 点' + (data.bucket > 1 ? '，每 ' + data.bucket + ' 点平均' : '') + ' · ' +
 						data.series.map(function (s) {
 							return s.label + (s.unit ? ' ' + s.unit : '');
-						}).join(' / ') + '）';
-				}
+						}).join(' / ') + '）'
+				};
+				paintObsChart();
+				if (state.recon.active) reportReconHint();
 			})
 			.catch(function (err) {
 				if (state.seriesFor !== nodeName) return;
 				state.chart.hideLoading();
+				state.lastObs = null;
 				if (title) title.textContent = item.node + ' ← ' + item.station + '（' + (err.message || '读取失败') + '）';
 			});
 	}
 
+	/** 实测过程线 +（可选）重建结果叠加：叠的是所选结果的同一节点流量列。 */
+	function paintObsChart() {
+		var o = state.lastObs;
+		if (!o || !state.chart) return;
+		var series = (o.data.series || []).slice();
+		var recon = state.recon;
+		var overlay = null;
+		recon.column = '';
+		if (recon.active && recon.plan && recon.planRel === recon.rel) {
+			var col = reconColumnOf(recon.plan, o.node, o.item && o.item.station);
+			if (col) {
+				var pts = reconPoints(recon.plan, col);
+				if (pts.length) {
+					recon.column = col;
+					overlay = {
+						label: '重建流量',
+						unit: 'm³/s',
+						metric: 'flow',
+						color: RECON_COLOR,
+						dashed: true,
+						width: 1.8,
+						points: pts
+					};
+				}
+			}
+		}
+		if (overlay) series.push(overlay);
+		state.chart.setOption(chartOption(series, !!o.data.levelAbsolute), true);
+		var title = document.getElementById('ocisObsqChartTitle');
+		if (title) {
+			title.textContent = o.baseTitle +
+				(overlay ? (' · 叠加重建 ' + String(recon.rel).split('/').pop()) : '');
+		}
+	}
+
 	function hideSeries() {
 		state.seriesFor = '';
+		state.lastObs = null;
 		var wrap = document.getElementById('ocisObsqChartWrap');
 		var dlg = document.getElementById('ocisObsQualityDlg');
 		if (wrap) wrap.hidden = true;
@@ -878,6 +1190,9 @@
 		if (start) qs += '&start=' + encodeURIComponent(start);
 		if (end) qs += '&end=' + encodeURIComponent(end);
 		setStatus('读取中…', false);
+		state.recon.active = false;
+		state.recon.column = '';
+		updateReconBtn();
 		hideSeries();
 		return fetch('/api/obs-quality' + qs)
 			.then(function (res) { return res.json(); })
@@ -889,6 +1204,7 @@
 				if (startEl && !startEl.value) startEl.value = (data.window && data.window.start || '').slice(0, 10);
 				if (endEl && !endEl.value) endEl.value = (data.window && data.window.end || '').slice(0, 10);
 				render(data);
+				refreshReconFiles();
 				return data;
 			})
 			.catch(function (err) {
