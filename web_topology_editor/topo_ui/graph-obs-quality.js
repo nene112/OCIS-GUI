@@ -1475,7 +1475,7 @@
 		var opt = state.chart.getOption() || {};
 		var list = (opt.series || []).map(function (s) {
 			var can = editable && !!obsqEdit.meta[s.name];
-			return { showSymbol: !!can, symbolSize: can ? 9 : 4, sampling: can ? 'none' : 'lttb', cursor: can ? 'grab' : 'default' };
+			return { showSymbol: !!can, symbolSize: can ? 10 : 4, sampling: can ? 'none' : 'lttb', cursor: can ? 'grab' : 'default' };
 		});
 		state.chart.setOption({ tooltip: { show: !editable }, series: list });
 		if (editable) obsqBindEdit(state.chart);
@@ -1498,29 +1498,57 @@
 		series[si].data[di] = [ms, value];
 		chart.setOption({ series: series.map(function (s) { return { data: s.data }; }) });
 	}
+	function obsqPick(series, si, di, pair) {
+		var staged = obsqEdit.pending[series[si].name + '\n' + pair.ms];
+		return {
+			chart: null, seriesIndex: si, dataIndex: di,
+			name: series[si].name, ms: pair.ms,
+			origin: staged ? staged.origin : pair.value
+		};
+	}
 	function obsqHit(chart, x, y) {
 		var series = (chart.getOption() || {}).series || [];
 		var best = null;
-		var bestD = 14 * 14;
-		for (var si = 0; si < series.length; ++si) {
+		var bestD = 22 * 22;
+		var si, di, pair, pix, dx, dy, dist;
+		// 1) 精确命中：鼠标附近 22px 内的数据点
+		for (si = 0; si < series.length; ++si) {
 			var meta = obsqEdit.meta[series[si].name];
 			if (!meta || !Array.isArray(series[si].data)) continue;
-			for (var di = 0; di < series[si].data.length; ++di) {
-				var pair = obsqPair(series[si].data[di]);
+			for (di = 0; di < series[si].data.length; ++di) {
+				pair = obsqPair(series[si].data[di]);
 				if (!isFinite(pair.ms) || !isFinite(pair.value)) continue;
-				var pix = chart.convertToPixel({ seriesIndex: si }, [pair.ms, pair.value]);
+				pix = chart.convertToPixel({ seriesIndex: si }, [pair.ms, pair.value]);
 				if (!pix) continue;
-				var dx = pix[0] - x;
-				var dy = pix[1] - y;
-				var dist = dx * dx + dy * dy;
+				dx = pix[0] - x;
+				dy = pix[1] - y;
+				dist = dx * dx + dy * dy;
 				if (dist < bestD) {
 					bestD = dist;
-					var staged = obsqEdit.pending[series[si].name + '\n' + pair.ms];
-					best = {
-						chart: chart, seriesIndex: si, dataIndex: di,
-						name: series[si].name, ms: pair.ms,
-						origin: staged ? staged.origin : pair.value
-					};
+					best = obsqPick(series, si, di, pair);
+					best.chart = chart;
+				}
+			}
+		}
+		if (best) return best;
+		// 2) 兜底：拖动曲线附近（不要求正好压中点）。按"时间最近 + 离哪条线近"找点，
+		//    时间序列编辑里用户更常用"按住曲线上下拖"，这里放宽横向 24px 也能起拖。
+		var bestScore = 1e9;
+		for (si = 0; si < series.length; ++si) {
+			if (!obsqEdit.meta[series[si].name] || !Array.isArray(series[si].data)) continue;
+			for (di = 0; di < series[si].data.length; ++di) {
+				pair = obsqPair(series[si].data[di]);
+				if (!isFinite(pair.ms) || !isFinite(pair.value)) continue;
+				pix = chart.convertToPixel({ seriesIndex: si }, [pair.ms, pair.value]);
+				if (!pix) continue;
+				dx = Math.abs(pix[0] - x);
+				if (dx > 24) continue;
+				dy = Math.abs(pix[1] - y);
+				var score = dx * 2 + dy;
+				if (score < bestScore) {
+					bestScore = score;
+					best = obsqPick(series, si, di, pair);
+					best.chart = chart;
 				}
 			}
 		}
@@ -1544,22 +1572,57 @@
 			if (ev.event && ev.event.preventDefault) ev.event.preventDefault();
 			obsqEdit.drag = hit;
 		});
-		zr.on('mousemove', function (ev) {
-			var d = obsqEdit.drag;
-			if (!d || d.chart !== chart) return;
+		function obsqDragTo(chart, d, offsetX, offsetY) {
 			var meta = obsqEdit.meta[d.name];
 			if (!meta) return;
 			var yIdx = meta.metric === 'flow' ? 0 : 1;
-			var pt = chart.convertFromPixel({ yAxisIndex: yIdx }, ev.offsetY);
+			var pt = chart.convertFromPixel({ yAxisIndex: yIdx }, offsetY);
 			var val = Array.isArray(pt) ? pt[1] : pt;
 			if (!isFinite(val)) return;
 			val = Math.max(0, Math.round(val * 10000) / 10000);
 			obsqPaintPoint(chart, d.seriesIndex, d.dataIndex, d.ms, val);
 			d.value = val;
 			obsqStage(d);
+			var nPend = Object.keys(obsqEdit.pending).length;
+			if (state.lastDragMsgAt && Date.now() - state.lastDragMsgAt < 120) return;
+			state.lastDragMsgAt = Date.now();
+			// 显示当前拖到的时刻/数值，方便确认拖的是哪个点
+			var label = d.name.replace(/\s*\([^)]*\)$/, '');
+			setStatus(label + ' @ ' + obsqTs(d.ms).slice(5, 16) + ' → ' + val + '（暂存 ' + nPend + ' 点，点「确认」写入）', false);
+		}
+		chart.__ocisObsqDragTo = obsqDragTo;
+		zr.on('mousemove', function (ev) {
+			var d = obsqEdit.drag;
+			if (!d || d.chart !== chart) return;
+			obsqDragTo(chart, d, ev.offsetX, ev.offsetY);
 		});
 		zr.on('mouseup', function () { obsqEdit.drag = null; });
-		zr.on('globalout', function () { obsqEdit.drag = null; });
+		document.addEventListener('mouseup', function () { obsqEdit.drag = null; }, true);
+		document.addEventListener('pointerup', function () { obsqEdit.drag = null; }, true);
+
+
+		// DOM 指针事件兜底：触控板/浏览器缩放等环境下 zrender 的 mousedown 偶尔拿不到，
+		// 直接在容器上监听 pointerdown/move/up（用 pointer capture，拖出画布也不断）。
+		var dom = chart.getDom();
+		if (dom && !dom.__ocisObsqPtr) {
+			dom.__ocisObsqPtr = true;
+			dom.addEventListener('pointerdown', function (ev) {
+				if (!obsqEdit.on || obsqEdit.busy) return;
+				var rect = dom.getBoundingClientRect();
+				var hit = obsqHit(chart, ev.clientX - rect.left, ev.clientY - rect.top);
+				if (!hit) return;
+				obsqEdit.drag = hit;
+			});
+			dom.addEventListener('pointermove', function (ev) {
+				var d = obsqEdit.drag;
+				if (!d || d.chart !== chart) return;
+				var rect = dom.getBoundingClientRect();
+				var fn = chart.__ocisObsqDragTo || obsqDragTo;
+				fn(chart, d, ev.clientX - rect.left, ev.clientY - rect.top);
+			});
+			dom.addEventListener('pointerup', function () { obsqEdit.drag = null; });
+			dom.addEventListener('pointercancel', function () { obsqEdit.drag = null; });
+		}
 	}
 	function obsqReset() {
 		Object.keys(obsqEdit.pending).forEach(function (key) {
