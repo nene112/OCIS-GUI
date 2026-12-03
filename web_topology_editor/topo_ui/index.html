@@ -660,6 +660,8 @@
     border:none;background:transparent;cursor:pointer;padding:0 4px;
     font:13px/1 sans-serif;color:#8b8b98;
   }
+  .ocis-obsq-chartbar button.is-on{background:rgba(84,112,198,.22);border-radius:6px;color:#dfe6ff}
+  .ocis-obsq-chartbar button:disabled{opacity:.4;cursor:default}
   .ocis-obsq-chart{height:240px;width:100%}
   .ocis-obsq-dlg--chart .ocis-constraint-scroll{max-height:26vh}
   .ocis-obsq-reconbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 12px 2px}
@@ -730,7 +732,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261202-spatial71-obsq13-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261203-spatial71-obsq18-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2764,7 +2766,8 @@
   <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
   <script src="/topo_ui/graph-min-supply-manager.js?v=2"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=17"></script>
+  <script src="/topo_ui/graph-window-stack.js?v=1"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=18"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=7"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 

@@ -965,6 +965,9 @@
 			'<tbody id="ocisObsqBody"></tbody></table></div>' +
 			'<div class="ocis-obsq-chartwrap" id="ocisObsqChartWrap" hidden>' +
 			'<div class="ocis-obsq-chartbar"><span id="ocisObsqChartTitle"></span>' +
+			'<button type="button" id="ocisObsqEdit" title="编辑实测点：开启后上下拖动数据点改值，点「确认」写入观测库">编辑</button>' +
+			'<button type="button" id="ocisObsqReset" hidden title="撤销所有未确认的修改">撤销</button>' +
+			'<button type="button" id="ocisObsqConfirm" hidden title="把修改写回观测库">确认</button>' +
 			'<button type="button" id="ocisObsqChartClose" title="关闭过程线">✕</button></div>' +
 			'<div class="ocis-obsq-chart" id="ocisObsqChart"></div>' +
 			'</div>' +
@@ -1024,6 +1027,23 @@
 		});
 		dlg.querySelector('#ocisObsqChartClose').addEventListener('click', function () {
 			hideSeries();
+		});
+		dlg.querySelector('#ocisObsqEdit').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			if (!state.lastObs) { setStatus('先点一行节点打开过程线', true); return; }
+			if (!obsqEditable()) { setStatus('当前过程线已聚合/降采样，请缩小时间窗后再编辑', true); return; }
+			obsqEdit.on = !obsqEdit.on;
+			if (!obsqEdit.on) obsqReset();
+			obsqApplyEdit();
+			setStatus(obsqEdit.on ? '编辑模式：上下拖动数据点改值，点「确认」写入观测库' : '已退出编辑模式', false);
+		});
+		dlg.querySelector('#ocisObsqConfirm').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			obsqConfirm();
+		});
+		dlg.querySelector('#ocisObsqReset').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			obsqReset();
 		});
 		dlg.querySelector('#ocisObsqReconSelect').addEventListener('change', onReconSelectChange);
 		dlg.querySelector('#ocisObsqReconBtn').addEventListener('click', function (ev) {
@@ -1187,7 +1207,10 @@
 
 	function chartOption(series, levelAbsolute) {
 		var dark = isDark();
-		var axis = dark ? '#cbd5e1' : '#334155';
+		// 坐标轴刻度要高对比；y 轴颜色跟对应图例（左=流量，右=水位/水深）
+		var axis = dark ? '#ffffff' : '#1f2937';
+		var axisFlow = FLOW_COLOR;
+		var axisLevel = LEVEL_COLOR;
 		var split = dark ? 'rgba(255,255,255,.12)' : 'rgba(16,18,28,.1)';
 		var lines = [];
 		var names = [];
@@ -1247,14 +1270,16 @@
 			yAxis: [
 				{
 					type: 'value', name: 'm³/s', scale: true,
-					nameTextStyle: { color: axis, fontSize: 10 },
-					axisLabel: { color: axis, fontSize: 11 },
+					nameTextStyle: { color: axisFlow, fontSize: 10 },
+					axisLabel: { color: axisFlow, fontSize: 11 },
+					axisLine: { lineStyle: { color: axisFlow } },
 					splitLine: { lineStyle: { color: split } }
 				},
 				{
 					type: 'value', name: levelAbsolute ? 'm(绝对)' : 'm', scale: true,
-					nameTextStyle: { color: axis, fontSize: 10 },
-					axisLabel: { color: axis, fontSize: 11 },
+					nameTextStyle: { color: axisLevel, fontSize: 10 },
+					axisLabel: { color: axisLevel, fontSize: 11 },
+					axisLine: { lineStyle: { color: axisLevel } },
 					splitLine: { show: false }
 				}
 			],
@@ -1309,6 +1334,10 @@
 							return s.label + (s.unit ? ' ' + s.unit : '');
 						}).join(' / ') + '）'
 				};
+				obsqEdit.on = false;
+				obsqEdit.pending = Object.create(null);
+				obsqEdit.drag = null;
+				obsqApplyEdit();
 				paintObsChart();
 				if (state.recon.active) reportReconHint();
 			})
@@ -1348,6 +1377,7 @@
 		}
 		if (overlay) series.push(overlay);
 		state.chart.setOption(chartOption(series, !!o.data.levelAbsolute), true);
+		if (obsqEdit.on) obsqApplyEdit();
 		var title = document.getElementById('ocisObsqChartTitle');
 		if (title) {
 			title.textContent = o.baseTitle +
@@ -1355,9 +1385,225 @@
 		}
 	}
 
+	// ===== 过程线逐点编辑（移植自优化调度「实测数据预览 · 编辑」）=====
+	var obsqEdit = { on: false, busy: false, pending: Object.create(null), drag: null, meta: Object.create(null) };
+
+	function obsqPair(raw) {
+		if (Array.isArray(raw)) return { ms: raw[0], value: raw[1] };
+		if (raw && Array.isArray(raw.value)) return { ms: raw.value[0], value: raw.value[1] };
+		return { ms: NaN, value: NaN };
+	}
+	function obsqTs(ms) {
+		var d = new Date(Number(ms));
+		function p2(n) { return (n < 10 ? '0' : '') + n; }
+		return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' +
+			p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+	}
+	function obsqSeriesName(s) { return s.label + (s.unit ? ' (' + s.unit + ')' : ''); }
+	function obsqEditable() {
+		var o = state.lastObs;
+		if (!o || !o.data || !o.item) return false;
+		// 聚合/降采样后的点不能逐点写回
+		if (Number(o.data.bucket) > 1) return false;
+		return true;
+	}
+	function obsqBuildMeta() {
+		var o = state.lastObs;
+		var out = Object.create(null);
+		if (!o || !o.data) return out;
+		(o.data.series || []).forEach(function (s) {
+			if (s.metric === 'flow') out[obsqSeriesName(s)] = { metric: 'flow', column: 'flow', station_id: o.item.stationId };
+			else if (s.metric === 'level_up' && !o.data.levelAbsolute) {
+				out[obsqSeriesName(s)] = { metric: 'level_up', column: 'level_up', station_id: o.item.stationId };
+			}
+		});
+		return out;
+	}
+	function obsqSync() {
+		var editBtn = document.getElementById('ocisObsqEdit');
+		var okBtn = document.getElementById('ocisObsqConfirm');
+		var resetBtn = document.getElementById('ocisObsqReset');
+		var n = Object.keys(obsqEdit.pending).length;
+		if (editBtn) {
+			editBtn.setAttribute('aria-pressed', obsqEdit.on ? 'true' : 'false');
+			editBtn.classList.toggle('is-on', obsqEdit.on);
+			editBtn.disabled = !state.lastObs || !obsqEditable();
+		}
+		if (okBtn) { okBtn.hidden = !obsqEdit.on; okBtn.disabled = obsqEdit.busy || !n; }
+		if (resetBtn) { resetBtn.hidden = !obsqEdit.on; resetBtn.disabled = obsqEdit.busy || !n; }
+	}
+	function obsqApplyEdit() {
+		if (!state.chart) return;
+		var editable = obsqEdit.on && obsqEditable();
+		obsqEdit.meta = editable ? obsqBuildMeta() : Object.create(null);
+		var opt = state.chart.getOption() || {};
+		var list = (opt.series || []).map(function (s) {
+			var can = editable && !!obsqEdit.meta[s.name];
+			return { showSymbol: !!can, symbolSize: can ? 9 : 4, sampling: can ? 'none' : 'lttb', cursor: can ? 'grab' : 'default' };
+		});
+		state.chart.setOption({ tooltip: { show: !editable }, series: list });
+		if (editable) obsqBindEdit(state.chart);
+		obsqSync();
+	}
+	function obsqFind(chart, name, ms) {
+		var series = (chart.getOption() || {}).series || [];
+		for (var si = 0; si < series.length; ++si) {
+			if (series[si].name !== name || !Array.isArray(series[si].data)) continue;
+			for (var di = 0; di < series[si].data.length; ++di) {
+				var pair = obsqPair(series[si].data[di]);
+				if (pair.ms === ms) return { seriesIndex: si, dataIndex: di };
+			}
+		}
+		return null;
+	}
+	function obsqPaintPoint(chart, si, di, ms, value) {
+		var series = (chart.getOption() || {}).series || [];
+		if (!series[si] || !Array.isArray(series[si].data)) return;
+		series[si].data[di] = [ms, value];
+		chart.setOption({ series: series.map(function (s) { return { data: s.data }; }) });
+	}
+	function obsqHit(chart, x, y) {
+		var series = (chart.getOption() || {}).series || [];
+		var best = null;
+		var bestD = 14 * 14;
+		for (var si = 0; si < series.length; ++si) {
+			var meta = obsqEdit.meta[series[si].name];
+			if (!meta || !Array.isArray(series[si].data)) continue;
+			for (var di = 0; di < series[si].data.length; ++di) {
+				var pair = obsqPair(series[si].data[di]);
+				if (!isFinite(pair.ms) || !isFinite(pair.value)) continue;
+				var pix = chart.convertToPixel({ seriesIndex: si }, [pair.ms, pair.value]);
+				if (!pix) continue;
+				var dx = pix[0] - x;
+				var dy = pix[1] - y;
+				var dist = dx * dx + dy * dy;
+				if (dist < bestD) {
+					bestD = dist;
+					var staged = obsqEdit.pending[series[si].name + '\n' + pair.ms];
+					best = {
+						chart: chart, seriesIndex: si, dataIndex: di,
+						name: series[si].name, ms: pair.ms,
+						origin: staged ? staged.origin : pair.value
+					};
+				}
+			}
+		}
+		return best;
+	}
+	function obsqStage(d) {
+		if (!d || !isFinite(d.value)) return;
+		var key = d.name + '\n' + d.ms;
+		if (d.value === d.origin) delete obsqEdit.pending[key];
+		else obsqEdit.pending[key] = { chart: d.chart, name: d.name, ms: d.ms, origin: d.origin, value: d.value };
+		obsqSync();
+	}
+	function obsqBindEdit(chart) {
+		if (!chart || chart.__ocisObsqEditBound) return;
+		chart.__ocisObsqEditBound = true;
+		var zr = chart.getZr();
+		zr.on('mousedown', function (ev) {
+			if (!obsqEdit.on || obsqEdit.busy) return;
+			var hit = obsqHit(chart, ev.offsetX, ev.offsetY);
+			if (!hit) return;
+			if (ev.event && ev.event.preventDefault) ev.event.preventDefault();
+			obsqEdit.drag = hit;
+		});
+		zr.on('mousemove', function (ev) {
+			var d = obsqEdit.drag;
+			if (!d || d.chart !== chart) return;
+			var meta = obsqEdit.meta[d.name];
+			if (!meta) return;
+			var yIdx = meta.metric === 'flow' ? 0 : 1;
+			var pt = chart.convertFromPixel({ yAxisIndex: yIdx }, ev.offsetY);
+			var val = Array.isArray(pt) ? pt[1] : pt;
+			if (!isFinite(val)) return;
+			val = Math.max(0, Math.round(val * 10000) / 10000);
+			obsqPaintPoint(chart, d.seriesIndex, d.dataIndex, d.ms, val);
+			d.value = val;
+			obsqStage(d);
+		});
+		zr.on('mouseup', function () { obsqEdit.drag = null; });
+		zr.on('globalout', function () { obsqEdit.drag = null; });
+	}
+	function obsqReset() {
+		Object.keys(obsqEdit.pending).forEach(function (key) {
+			var d = obsqEdit.pending[key];
+			var found = obsqFind(d.chart, d.name, d.ms);
+			if (found) obsqPaintPoint(d.chart, found.seriesIndex, found.dataIndex, d.ms, d.origin);
+		});
+		obsqEdit.pending = Object.create(null);
+		obsqSync();
+	}
+	function obsqPost(url, payload) {
+		return fetch(url, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		}).then(function (res) {
+			return res.json().then(function (body) { return { status: res.status, body: body }; });
+		}).then(function (pack) {
+			var body = pack && pack.body;
+			if (!body || body.ok === false || pack.status >= 400) {
+				var detail = body && (body.error || body.detail);
+				if (detail && typeof detail !== 'string') detail = JSON.stringify(detail);
+				throw new Error(detail || ('保存失败 HTTP ' + pack.status));
+			}
+			return body;
+		});
+	}
+	function obsqConfirm() {
+		if (obsqEdit.busy) return;
+		var o = state.lastObs;
+		if (!o || !o.data) return;
+		var jobs = Object.keys(obsqEdit.pending).map(function (k) { return obsqEdit.pending[k]; });
+		if (!jobs.length) return;
+		obsqEdit.busy = true;
+		obsqSync();
+		var failed = [];
+		var chain = Promise.resolve();
+		jobs.forEach(function (d) {
+			chain = chain.then(function () {
+				var meta = obsqEdit.meta[d.name];
+				if (!meta) return null;
+				return obsqPost('/api/obs/update', {
+					case: caseName(),
+					db: o.data.db,
+					table: 'gate_obs',
+					station_id: meta.station_id,
+					column: meta.column,
+					ts: obsqTs(d.ms),
+					value: d.value,
+					span: 'point'
+				}).then(function (body) {
+					if (!body || !body.updated_rows) throw new Error('没有改到已有记录');
+					delete obsqEdit.pending[d.name + '\n' + d.ms];
+					(o.data.series || []).forEach(function (s) {
+						if (obsqSeriesName(s) !== d.name) return;
+						(s.points || []).forEach(function (p) { if (p[0] === d.ms) p[1] = d.value; });
+					});
+				}).catch(function (err) {
+					var found = obsqFind(d.chart, d.name, d.ms);
+					if (found) obsqPaintPoint(d.chart, found.seriesIndex, found.dataIndex, d.ms, d.origin);
+					delete obsqEdit.pending[d.name + '\n' + d.ms];
+					failed.push((d.name || '') + ' ' + String(err && err.message ? err.message : err));
+				});
+			});
+		});
+		chain.then(function () {
+			obsqEdit.busy = false;
+			obsqSync();
+			if (failed.length) window.alert(failed.join('\n'));
+			else setStatus('已写入观测库：' + jobs.length + ' 个点', false);
+		});
+	}
+
 	function hideSeries() {
 		state.seriesFor = '';
 		state.lastObs = null;
+		obsqEdit.on = false;
+		obsqEdit.pending = Object.create(null);
+		obsqEdit.drag = null;
+		obsqSync();
 		var wrap = document.getElementById('ocisObsqChartWrap');
 		var dlg = document.getElementById('ocisObsQualityDlg');
 		if (wrap) wrap.hidden = true;
