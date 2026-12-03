@@ -354,9 +354,14 @@
 				var blockInfo = (res.blocks && res.blocks.count) ? ('，分块 ' + res.blocks.count + ' × ' + res.blocks.blockHours + 'h') : '';
 				var mM = res.metrics || {};
 				var mO = mM.overall || {};
-				var metricInfo = (typeof mO.fit === 'number')
-					? ('，匹配度 ' + Math.round(mO.fit * 100) + '%' + (typeof mO.smoothness === 'number' ? (' · 平滑 ' + mO.smoothness) : ''))
-					: '';
+				var metricInfo = '';
+				if (typeof mO.fitIntake === 'number') {
+					metricInfo = '，需求匹配 ' + Math.round(mO.fitIntake * 100) + '%';
+					if (typeof mO.fitObs === 'number' && mO.fitObs > 0) metricInfo += ' · 观测拟合 ' + Math.round(mO.fitObs * 100) + '%';
+					if (typeof mO.smoothness === 'number') metricInfo += ' · 平滑 ' + mO.smoothness;
+				} else if (typeof mO.fit === 'number') {
+					metricInfo = '，匹配度 ' + Math.round(mO.fit * 100) + '%' + (typeof mO.smoothness === 'number' ? (' · 平滑 ' + mO.smoothness) : '');
+				}
 				var netInfo = res.useMinSupply ? ' · 最小供水网络' : '';
 				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' + blockInfo + metricInfo + netInfo +
 					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）', false);
