@@ -1059,8 +1059,10 @@
 			autoOpen: false,
 			position: { my: 'right top', at: 'right-16 top+64', of: window, collision: 'fit' },
 			resize: function () { resizeChart(); },
+			open: function () { setTimeout(applyObsqDialogInk, 0); },
 			buttons: { '关闭': function () { jQuery(this).dialog('close'); } }
 		});
+		setTimeout(applyObsqDialogInk, 0);
 	}
 
 	/** 「设置」小窗：环大小 + 四级颜色，改完立即生效并记住。 */
@@ -1205,10 +1207,43 @@
 		return (d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
 	}
 
-	function chartOption(series, levelAbsolute) {
+	function chartInk() {
+		// 对话框可能是暗色而页面 body 不是 dark（topo 的 jQuery UI 主题是暗色），
+		// 所以直接探测弹窗背景亮度来定图表文字颜色，避免"黑底黑字"。
+		var node = document.getElementById('ocisObsQualityDlg');
+		while (node && node.nodeType === 1) {
+			var bg = '';
+			try { bg = getComputedStyle(node).backgroundColor || ''; } catch (e) { bg = ''; }
+			var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s]+\.?\d*)?\s*\)/.exec(bg);
+			if (m) {
+				var alpha = 1;
+				var am = /rgba\([^)]*,\s*([\d.]+)\s*\)/.exec(bg);
+				if (am) alpha = Number(am[1]);
+				if (alpha > 0.2) {
+					var lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+					if (lum < 0.5) return { ink: '#ffffff', inactive: 'rgba(255,255,255,.42)', darkWin: true };
+					return { ink: '#1f2937', inactive: 'rgba(31,41,55,.42)', darkWin: false };
+				}
+			}
+			node = node.parentElement;
+		}
 		var dark = isDark();
-		// 坐标轴刻度要高对比；y 轴颜色跟对应图例（左=流量，右=水位/水深）
-		var axis = dark ? '#ffffff' : '#1f2937';
+		return dark
+			? { ink: '#ffffff', inactive: 'rgba(255,255,255,.42)', darkWin: true }
+			: { ink: '#1f2937', inactive: 'rgba(31,41,55,.42)', darkWin: false };
+	}
+	function applyObsqDialogInk() {
+		var dlg = document.getElementById('ocisObsQualityDlg');
+		if (!dlg) return;
+		var ink = chartInk();
+		dlg.classList.toggle('ocis-obsq-darkwin', !!ink.darkWin);
+	}
+
+	function chartOption(series, levelAbsolute) {
+		var ink = chartInk();
+		var dark = ink.darkWin;
+		// 坐标轴/图例文字：按弹窗背景取高对比色（暗窗白字，亮窗深字）
+		var axis = ink.ink;
 		var axisFlow = FLOW_COLOR;
 		var axisLevel = LEVEL_COLOR;
 		var split = dark ? 'rgba(255,255,255,.12)' : 'rgba(16,18,28,.1)';
@@ -1243,7 +1278,8 @@
 				itemHeight: 8,
 				itemGap: 12,
 				data: names,
-				textStyle: { color: axis, fontSize: 11 }
+				textStyle: { color: axis, fontSize: 11 },
+				inactiveColor: ink.inactive
 			},
 			tooltip: {
 				trigger: 'axis',
@@ -1694,6 +1730,7 @@
 	}
 
 	function load(force) {
+		setTimeout(applyObsqDialogInk, 0);
 		var name = caseName();
 		if (!name) { setStatus('请先打开工程（URL 缺少 data=）', true); return Promise.resolve(); }
 		var startEl = document.getElementById('ocisObsqStart');

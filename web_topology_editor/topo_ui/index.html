@@ -620,6 +620,13 @@
     padding:2px 8px;border-radius:999px;font:12px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif;
     background:rgba(91,77,184,.1);color:#4c3fa0;
   }
+  /* 暗色弹窗内：图例/图条文字与标签用浅色，避免黑底黑字（与 body.dark 无关） */
+  .ocis-obsq-dlg.ocis-obsq-darkwin .ocis-obsq-chip{background:rgba(129,140,248,.16);color:#c7d2fe}
+  .ocis-obsq-dlg.ocis-obsq-darkwin .ocis-obsq-chartbar{color:#c9d1e3}
+  .ocis-obsq-dlg.ocis-obsq-darkwin .ocis-obsq-chartbar button{color:#c9d1e3}
+  .ocis-obsq-dlg.ocis-obsq-darkwin .ocis-obsq-chartbar button.is-on{color:#ffffff}
+  .ocis-obsq-dlg.ocis-obsq-darkwin .ocis-obsq-reconlabel,
+  .ocis-obsq-dlg.ocis-obsq-darkwin #ocisObsqReconHint{color:#c9d1e3}
   body.dark .ocis-obsq-chip{background:rgba(129,140,248,.16);color:#c7d2fe}
   .ocis-obsq-chip b{font-weight:650}
   .ocis-obsq-grade{
@@ -732,7 +739,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261203-spatial71-obsq18-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261203-spatial71-obsq19-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2767,7 +2774,7 @@
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
   <script src="/topo_ui/graph-min-supply-manager.js?v=2"></script>
   <script src="/topo_ui/graph-window-stack.js?v=1"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=18"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=19"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=7"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 
