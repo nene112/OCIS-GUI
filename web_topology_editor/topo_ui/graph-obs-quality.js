@@ -83,7 +83,16 @@
 			column: ''
 		},
 		selectedNode: '',
-		lastObs: null
+		lastObs: null,
+		// 重建效果指标：按项目口径只在日尺度算 NSE / R² / KGE（逐时只作形态参考）
+		metrics: {
+			key: '',
+			rows: null,
+			busy: false,
+			token: 0,
+			cache: Object.create(null)
+		},
+		obsRows: Object.create(null)
 	};
 
 	var overlay = null;
@@ -445,6 +454,8 @@
 				sel.selectedIndex = idx >= 0 ? idx : 0;
 				state.recon.rel = sel.value;
 				updateReconBtn();
+				// 选中重建结果后自动把全表指标算出来
+				if (state.recon.rel && state.items.length) computeMetricsForRel(state.recon.rel);
 			})
 			.catch(function () {
 				sel.innerHTML = '';
@@ -462,6 +473,12 @@
 		state.recon.planRel = '';
 		state.recon.column = '';
 		updateReconBtn();
+		if (state.recon.rel) computeMetricsForRel(state.recon.rel);
+		else {
+			state.metrics.key = '';
+			state.metrics.rows = null;
+			clearMetricCells();
+		}
 		if (state.recon.active && state.recon.rel) {
 			applyRecon(state.recon.rel);
 		} else if (state.recon.active) {
@@ -612,6 +629,227 @@
 		}
 		applyRecon(rel);
 	}
+
+	/* ---------- 重建效果指标：日尺度 NSE / R² / KGE ---------- */
+
+	var DAY_MS = 86400000;
+	var METRIC_LABELS = ['NSE', 'R²', 'KGE'];
+
+	/** 有并发上限的 map（obsdb 每站一次查询，42 个节点不能一把梭）。 */
+	function mapLimit(items, limit, task) {
+		return new Promise(function (resolve) {
+			var out = new Array(items.length);
+			var next = 0;
+			var running = 0;
+			var done = 0;
+			if (!items.length) { resolve(out); return; }
+			function pump() {
+				while (running < limit && next < items.length) {
+					(function (idx) {
+						running += 1;
+						Promise.resolve()
+							.then(function () { return task(items[idx], idx); })
+							.then(function (v) { out[idx] = v; }, function () { out[idx] = null; })
+							.then(function () {
+								running -= 1;
+								done += 1;
+								if (done === items.length) resolve(out);
+								else pump();
+							});
+					})(next++);
+				}
+			}
+			pump();
+		});
+	}
+
+	/** 单站过程线，按「窗口」缓存：换重建结果不用重新拉实测。 */
+	function stationSeries(item) {
+		var w = state.window || {};
+		var key = String(item.stationId) + '@' + (w.start || '') + '|' + (w.end || '');
+		var cache = state.metrics.cache;
+		if (cache[key]) return cache[key];
+		var qs = '?case=' + encodeURIComponent(caseName()) +
+			'&station_id=' + encodeURIComponent(item.stationId);
+		if (w.start) qs += '&start=' + encodeURIComponent(w.start);
+		if (w.end) qs += '&end=' + encodeURIComponent(w.end);
+		cache[key] = fetch('/api/obs-quality/series' + qs)
+			.then(function (res) { return res.json(); })
+			.then(function (data) {
+				if (!data || data.ok === false || !(data.series || []).length) return null;
+				return data;
+			})
+			.catch(function () { return null; });
+		return cache[key];
+	}
+
+	/** [ms, v] → 自然日平均值（日期按 naive UTC 编码，与过程线 / 方案同一口径）。 */
+	function dailyMeanMap(points) {
+		var acc = new Map();
+		var i;
+		for (i = 0; i < (points || []).length; ++i) {
+			var p = points[i];
+			if (!p) continue;
+			var t = Number(p[0]);
+			var v = Number(p[1]);
+			if (!isFinite(t) || !isFinite(v)) continue;
+			var day = Math.floor(t / DAY_MS);
+			var cur = acc.get(day);
+			if (cur) { cur.sum += v; cur.n += 1; }
+			else acc.set(day, { sum: v, n: 1 });
+		}
+		var out = new Map();
+		acc.forEach(function (a, day) { out.set(day, a.sum / a.n); });
+		return out;
+	}
+
+	/** NSE / R²(=r²) / KGE，公式与 tools/ocismilpnet-mac-win/src/plot/kpi_calculation.py 一致；样本须 ≥3 天。 */
+	function metricStats(obs, sim) {
+		var n = obs.length;
+		if (n < 3 || sim.length !== n) return null;
+		var sumO = 0, sumS = 0, i;
+		for (i = 0; i < n; ++i) { sumO += obs[i]; sumS += sim[i]; }
+		var meanO = sumO / n;
+		var meanS = sumS / n;
+		var ssRes = 0, ssTot = 0, cov = 0, varO = 0, varS = 0;
+		for (i = 0; i < n; ++i) {
+			var dobs = obs[i] - meanO;
+			var dsim = sim[i] - meanS;
+			ssRes += (dobs - dsim) * (dobs - dsim);
+			ssTot += dobs * dobs;
+			cov += dobs * dsim;
+			varO += dobs * dobs;
+			varS += dsim * dsim;
+		}
+		if (!(ssTot > 0) || !(varO > 0) || !(varS > 0)) return null;
+		var nse = 1 - ssRes / ssTot;
+		var r = cov / Math.sqrt(varO * varS);
+		var kge = NaN;
+		if (meanO !== 0 && meanS !== 0) {
+			var beta = meanS / meanO;
+			var cvObs = Math.sqrt(varO / n) / meanO;
+			var cvSim = Math.sqrt(varS / n) / meanS;
+			if (cvObs !== 0) {
+				var alpha = cvSim / cvObs;
+				kge = 1 - Math.sqrt((r - 1) * (r - 1) + (alpha - 1) * (alpha - 1) + (beta - 1) * (beta - 1));
+			}
+		}
+		return { nse: nse, r2: r * r, kge: kge, days: n };
+	}
+
+	/** 实测流量 vs 重建列 → 日尺度指标；对不齐/缺流量返回 null（表格显示 —）。 */
+	function reconMetricsFor(data, plan, col) {
+		var flow = null;
+		var i;
+		for (i = 0; i < (data.series || []).length; ++i) {
+			var s = data.series[i];
+			if (s && s.metric === 'flow' && (s.points || []).length) { flow = s; break; }
+		}
+		if (!flow) return null;
+		var recon = reconPoints(plan, col);
+		if (!recon.length) return null;
+		var obsD = dailyMeanMap(flow.points);
+		var simD = dailyMeanMap(recon);
+		var days = [];
+		obsD.forEach(function (v, day) { if (simD.has(day)) days.push(day); });
+		days.sort(function (a, b) { return a - b; });
+		var obsArr = [];
+		var simArr = [];
+		days.forEach(function (d) { obsArr.push(obsD.get(d)); simArr.push(simD.get(d)); });
+		var stats = metricStats(obsArr, simArr);
+		if (!stats) return { days: days.length };
+		stats.column = col;
+		return stats;
+	}
+
+	function clearMetricCells() {
+		Object.keys(state.obsRows || {}).forEach(function (node) {
+			var entry = state.obsRows[node];
+			(entry.metricCells || []).forEach(function (td) {
+				td.textContent = '—';
+				td.className = 'ocis-obsq-metric';
+				td.title = '';
+			});
+		});
+	}
+
+	function fillMetricCells(rows) {
+		rows = rows || Object.create(null);
+		var w = state.window || {};
+		var span = (w.start || '').slice(0, 10) + ' ~ ' + (w.end || '').slice(0, 10);
+		Object.keys(state.obsRows || {}).forEach(function (node) {
+			var entry = state.obsRows[node];
+			if (!entry) return;
+			var st = rows[node] || null;
+			var vals = [
+				st && isFinite(st.nse) ? st.nse : null,
+				st && isFinite(st.r2) ? st.r2 : null,
+				st && isFinite(st.kge) ? st.kge : null
+			];
+			(entry.metricCells || []).forEach(function (td, i) {
+				var v = vals[i];
+				td.textContent = v == null ? '—' : v.toFixed(3);
+				td.className = 'ocis-obsq-metric' + (v == null ? '' : (v >= 0.5 ? ' is-good' : (v >= 0 ? ' is-mid' : ' is-bad')));
+				td.title = st
+					? (METRIC_LABELS[i] + '（日尺度，自然日平均）：' + (st.days || 0) + ' 天' +
+						(st.column ? '；列「' + st.column + '」' : '') + '；窗口 ' + span)
+					: ('该节点没有可对齐的实测流量/重建列（窗口 ' + span + '）');
+			});
+		});
+	}
+
+	/** 选中重建结果后算全表指标：先读方案，再按节点并发拉实测过程线，日聚合后算 NSE/R²/KGE。 */
+	function computeMetricsForRel(rel) {
+		if (!rel || !state.items.length) { clearMetricCells(); return Promise.resolve(); }
+		var w = state.window || {};
+		var key = rel + '|' + (w.start || '') + '|' + (w.end || '');
+		if (state.metrics.key === key && state.metrics.rows) {
+			fillMetricCells(state.metrics.rows);
+			return Promise.resolve();
+		}
+		var token = ++state.metrics.token;
+		state.metrics.busy = true;
+		clearMetricCells();
+		var items = state.items.filter(function (it) { return it && it.stationId; });
+		setReconHint('计算重建效果指标：读取方案…', false);
+		return loadReconPlan(rel).then(function (plan) {
+			var done = 0;
+			return mapLimit(items, 6, function (item) {
+				done += 1;
+				if (token === state.metrics.token && (done === 1 || done % 8 === 0)) {
+					setReconHint('计算重建效果指标 ' + Math.min(done, items.length) + '/' + items.length + '…', false);
+				}
+				var col = reconColumnOf(plan, item.node, item.station);
+				if (!col) return { node: item.node, stats: null };
+				return stationSeries(item).then(function (data) {
+					if (token !== state.metrics.token || !data) return { node: item.node, stats: null };
+					return { node: item.node, stats: reconMetricsFor(data, plan, col) };
+				});
+			}).then(function (list) {
+				if (token !== state.metrics.token) return;
+				var rows = Object.create(null);
+				var count = 0;
+				list.forEach(function (r) {
+					if (!r || !r.node) return;
+					rows[r.node] = r.stats || null;
+					if (r.stats && isFinite(r.stats.nse)) count += 1;
+				});
+				state.metrics.busy = false;
+				state.metrics.rows = rows;
+				state.metrics.key = key;
+				fillMetricCells(rows);
+				if (state.recon.active) reportReconHint();
+				else {
+					setReconHint('重建效果指标（日尺度）：' + count + ' 个节点有值 · ' +
+						String(rel).split('/').pop(), false);
+				}
+			});
+		}).catch(function () {
+			if (token !== state.metrics.token) return;
+			state.metrics.busy = false;
+			setReconHint('重建效果指标计算失败', true);
+		});
+	}
 	/* ---------- dialog ---------- */
 
 	function fmtDate(d) {
@@ -708,7 +946,11 @@
 			'<div class="ocis-constraint-scroll">' +
 			'<table class="ocis-constraint-table ocis-obsq-table">' +
 			'<thead><tr><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
-			'<th>天数</th><th>点数</th><th>流量</th><th>水位</th><th>负值</th><th>绝对水位</th><th>问题</th></tr></thead>' +
+			'<th>天数</th><th>点数</th><th>流量</th><th>水位</th><th>负值</th><th>绝对水位</th><th>问题</th>' +
+			'<th class="ocis-obsq-metric" title="纳什效率系数：选择重建结果后按日尺度（自然日平均）计算">NSE</th>' +
+			'<th class="ocis-obsq-metric" title="决定系数：日尺度 Pearson 相关系数的平方">R²</th>' +
+			'<th class="ocis-obsq-metric" title="Kling-Gupta 效率：日尺度 1−√((r−1)²+(α−1)²+(β−1)²)">KGE</th>' +
+			'</tr></thead>' +
 			'<tbody id="ocisObsqBody"></tbody></table></div>' +
 			'<div class="ocis-obsq-chartwrap" id="ocisObsqChartWrap" hidden>' +
 			'<div class="ocis-obsq-chartbar"><span id="ocisObsqChartTitle"></span>' +
@@ -1149,6 +1391,7 @@
 
 		if (!body) return;
 		body.innerHTML = '';
+		state.obsRows = Object.create(null);
 		if (!items.length) {
 			setStatus('该窗口内没有可对上模型节点的实测数据', true);
 			return;
@@ -1171,9 +1414,23 @@
 				var td = document.createElement('td');
 				td.textContent = String(v == null ? '' : v);
 				if (i === 0) td.className = 'ocis-obsq-grade ocis-obsq-grade-' + (it.grade || 'D');
-				if (i === 10) td.title = String(v || '');
+				if (i === 10) {
+					td.className = 'ocis-obsq-issue';
+					td.title = String(v || '');
+				}
 				tr.appendChild(td);
 			});
+			// 重建效果指标列（NSE / R² / KGE），选重建结果后异步填
+			var metricCells = [];
+			['NSE', 'R²', 'KGE'].forEach(function (k) {
+				var td = document.createElement('td');
+				td.className = 'ocis-obsq-metric';
+				td.setAttribute('data-metric', k);
+				td.textContent = '—';
+				tr.appendChild(td);
+				metricCells.push(td);
+			});
+			state.obsRows[it.node || ''] = { tr: tr, metricCells: metricCells };
 			body.appendChild(tr);
 		});
 		setStatus('共 ' + items.length + ' 个节点有实测', false);
@@ -1193,6 +1450,11 @@
 		state.recon.active = false;
 		state.recon.column = '';
 		updateReconBtn();
+		// 窗口变了：实测过程线与指标缓存都作废
+		state.metrics.key = '';
+		state.metrics.rows = null;
+		state.metrics.cache = Object.create(null);
+		state.metrics.token += 1;
 		hideSeries();
 		return fetch('/api/obs-quality' + qs)
 			.then(function (res) { return res.json(); })
