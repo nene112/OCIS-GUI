@@ -2,7 +2,8 @@
  * 灌区水网调度 agent 面板：内嵌本项目专用的独立 DSH 实例（默认 :3090）。
  *
  * - 地址来自 GET /api/ocis-dsh（服务端读 .dsh-ocis/token.txt，按访问来源给 LAN/Tailscale/本机地址）
- * - 实例没起时给出启动命令，而不是白屏
+ * - 实例没跑时可在窗口内点「拉起」（POST /api/ocis-dsh/start，服务端 spawn start.ps1，前端轮询等就绪），
+ *   也可勾选「自动拉起」让面板打开时自动拉起
  * - 用 iframe 打开；DSH Web 不发送 X-Frame-Options，可被嵌
  * - 能力条内联在标题行，减少纵向空白；iframe 铺满剩余高度
  */
@@ -12,6 +13,22 @@
 	var DIALOG_ID = 'ocisAiLabDlg';
 	var FRAME_ID = 'ocisAiLabFrame';
 	var BG = '#0f172a';
+	var AUTO_KEY = 'ocisAiLab.autoStart';
+	var POLL_MS = 2000;
+	var MAX_WAIT_MS = 180000;
+	var EARLY_FAIL_MS = 4000;
+	/** describe 读不到时的兜底命令 / 日志路径（与 server/libs/ocisDshLauncher.js 的 START_CMD / LOG_REL 一致）。 */
+	var FALLBACK_START = 'powershell -ExecutionPolicy Bypass -File tools\\dsh-ocis\\start.ps1';
+	var FALLBACK_LOG = '.dsh-ocis/web-start.log';
+
+	/** 本次 open 是否已经自动尝试过拉起（每次 open 重置，失败后不无限自动重试）。 */
+	var autoTriedThisOpen = false;
+	/** dialog 是否已关闭（jQuery UI close 回调置位；轮询据此静默退出，不再改 UI）。 */
+	var dlgClosed = false;
+	/** 轮询代次：open/close/刷新都会 +1，旧轮询发现代次变了就静默退出。 */
+	var waitSeq = 0;
+	/** 最近一次 GET/POST 拿到的 describe 结果，用于失败提示里的手工命令 / 日志 / lastError 兜底。 */
+	var lastInfo = null;
 
 	/** 能力目录：点一下把推荐提示词复制到剪贴板（iframe 跨源，无法直接注入 DSH 输入框）。 */
 	var CAPS = [
@@ -129,12 +146,26 @@
 			'overflow:hidden;max-height:46px;}' +
 			'#' + DIALOG_ID + ' #ocisAiLabState{color:#8b8b98;max-width:34%;overflow:hidden;' +
 			'text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;}' +
+			'#' + DIALOG_ID + ' #ocisAiLabStart[disabled]{opacity:.45;cursor:default;}' +
 			'#' + DIALOG_ID + ' #ocisAiLabBody{flex:1;min-height:0;display:flex;background:' + BG + ';}' +
 			'#' + DIALOG_ID + ' #' + FRAME_ID + '{flex:1;width:100%;height:100%;border:0;display:block;background:' + BG + ';}' +
 			'.ocis-ai-lab-dialog .ui-dialog-content{padding:0 !important;overflow:hidden !important;}' +
 			'.ocis-ai-lab-dialog .ui-dialog-buttonpane{margin-top:0 !important;padding:2px 6px !important;}' +
 			'.ocis-ai-lab-dialog .ui-dialog-titlebar{padding:4px 8px !important;}';
 		document.head.appendChild(st);
+	}
+
+	function readAutoPref() {
+		try {
+			var v = window.localStorage ? window.localStorage.getItem(AUTO_KEY) : null;
+			return v === null || v === undefined ? true : v !== '0';
+		} catch (e) { return true; }
+	}
+
+	function writeAutoPref(on) {
+		try {
+			if (window.localStorage) window.localStorage.setItem(AUTO_KEY, on ? '1' : '0');
+		} catch (e) { /* ignore */ }
 	}
 
 	function ensureDlg() {
@@ -148,13 +179,22 @@
 			'<span class="ocis-ai-lab-caps" id="ocisAiLabCaps"></span>' +
 			'<label style="display:flex;align-items:center;gap:4px;flex:0 0 auto">' +
 			'<input type="checkbox" id="ocisAiLabAuto">自动拉起</label>' +
+			'<button type="button" id="ocisAiLabStart" class="ocis-min-supply-chip" ' +
+			'style="padding:1px 8px;font-size:11px;line-height:1.7;cursor:pointer;flex:0 0 auto">拉起</button>' +
 			'<button type="button" id="ocisAiLabReload" class="ocis-min-supply-chip" ' +
 			'style="padding:1px 8px;font-size:11px;line-height:1.7;cursor:pointer;flex:0 0 auto">刷新</button>' +
 			'</div>' +
 			'<div id="ocisAiLabBody"></div>';
 		document.body.appendChild(dlg);
 
-		dlg.querySelector('#ocisAiLabReload').addEventListener('click', function () { load(true); });
+		var autoEl = dlg.querySelector('#ocisAiLabAuto');
+		autoEl.title = '打开面板时若实例未启动则自动拉起';
+		autoEl.checked = readAutoPref();
+		writeAutoPref(autoEl.checked);
+		autoEl.addEventListener('change', function () { writeAutoPref(autoEl.checked); });
+
+		dlg.querySelector('#ocisAiLabStart').addEventListener('click', function () { start(); });
+		dlg.querySelector('#ocisAiLabReload').addEventListener('click', function () { load(); });
 		renderCaps(dlg);
 
 		if (typeof jQuery === 'undefined') return;
@@ -169,7 +209,12 @@
 			autoOpen: false,
 			position: { my: 'center center', at: 'center center', of: window, collision: 'fit' },
 			closeOnEscape: true,
-			buttons: []
+			buttons: [],
+			close: function () {
+				dlgClosed = true;
+				waitSeq++;
+				setStartBusy(false);
+			}
 		});
 	}
 
@@ -177,7 +222,26 @@
 		var el = document.getElementById('ocisAiLabState');
 		if (!el) return;
 		el.textContent = text || '';
+		el.title = text || '';
 		el.style.color = bad ? '#e06c75' : '#8b8b98';
+	}
+
+	function setStartBusy(busy) {
+		var btn = document.getElementById('ocisAiLabStart');
+		if (!btn) return;
+		btn.disabled = !!busy;
+		if (busy) btn.setAttribute('aria-busy', 'true');
+		else btn.removeAttribute('aria-busy');
+	}
+
+	function escapeHtml(text) {
+		return String(text === null || text === undefined ? '' : text).replace(/[&<>"']/g, function (ch) {
+			if (ch === '&') return '&amp;';
+			if (ch === '<') return '&lt;';
+			if (ch === '>') return '&gt;';
+			if (ch === '"') return '&quot;';
+			return '&#39;';
+		});
 	}
 
 	function mountFrame(url) {
@@ -195,40 +259,224 @@
 		return frame;
 	}
 
-	function showHint(html) {
+	/** 深色底提示区；文本一律按纯文本渲染（接口字符串不做 HTML 注入）。 */
+	function showHint(text) {
 		var body = document.getElementById('ocisAiLabBody');
 		if (!body) return;
 		body.innerHTML = '<div style="flex:1;display:flex;align-items:center;justify-content:center;' +
 			'padding:16px;color:#cbd5e1;font:13px/1.7 "Source Sans 3","Microsoft YaHei",sans-serif;' +
-			'background:' + BG + ';white-space:pre-wrap;text-align:left">' + html + '</div>';
+			'background:' + BG + ';white-space:pre-wrap;text-align:left">' + escapeHtml(text) + '</div>';
+	}
+
+	/** 实例没就绪时的兜底提示：窗口内拉起说明 + 手工命令 + 日志 + 上次失败原因。 */
+	function showDownHint(info) {
+		info = info || {};
+		var fallback = lastInfo || {};
+		var startCmd = info.start || fallback.start || FALLBACK_START;
+		var logPath = info.log || fallback.log || FALLBACK_LOG;
+		var lastError = info.lastError || fallback.lastError || '';
+		var lines = [];
+		lines.push('独立的 DSH 实例还没跑。');
+		lines.push('');
+		lines.push('点顶部「拉起」在窗口内启动（首次约 30–60 s），或勾选「自动拉起」下次打开自动启动。');
+		if (startCmd) {
+			lines.push('');
+			lines.push('手工命令：');
+			lines.push('  ' + startCmd);
+		}
+		if (logPath) {
+			lines.push('');
+			lines.push('日志：' + logPath);
+		}
+		if (lastError) {
+			lines.push('');
+			lines.push('上次拉起失败：' + lastError);
+		}
+		showHint(lines.join('\n'));
+	}
+
+	/** 已连接：状态文字 + 内嵌 iframe；顺便恢复「拉起」按钮。 */
+	function mountConnected(info) {
+		if (!info) return null;
+		setState('已连接 · 端口 ' + info.port + ' · ' + (info.access || 'local'), false);
+		var frame = mountFrame(info.url);
+		if (frame && frame.title !== 'dsh-agent') frame.title = 'dsh-agent';
+		setStartBusy(false);
+		return frame;
+	}
+
+	function dlgAlive() {
+		if (dlgClosed) return false;
+		return !!document.getElementById(DIALOG_ID);
+	}
+
+	function sleep(ms) {
+		return new Promise(function (resolve) { setTimeout(resolve, ms); });
+	}
+
+	/** GET /api/ocis-dsh：HTTP 失败 / JSON 解析失败都 reject，由调用方转成红色报错。 */
+	function fetchDescribe() {
+		return fetch('/api/ocis-dsh?_=' + Date.now()).then(function (r) {
+			if (!r.ok) throw new Error('HTTP ' + r.status);
+			return r.json();
+		});
+	}
+
+	/**
+	 * 轮询等实例就绪（默认最多 180 s，每 2 s 一次 GET）。
+	 * - up → 直接内嵌 iframe，返回 true
+	 * - !starting && lastError 且已过约 4 s → 提前失败（服务端已判定拉起失败）
+	 * - 超时 → 失败提示 + 手工命令
+	 * - dialog 关闭 / 有更新的轮询代次 → 静默退出，不再改 UI
+	 */
+	function waitForUp(maxMs) {
+		maxMs = maxMs || MAX_WAIT_MS;
+		var seq = ++waitSeq;
+		var t0 = Date.now();
+		var finished = false;
+		setStartBusy(true);
+		setState('正在拉起（0s）…', false);
+
+		function stop(ok) {
+			if (finished) return ok;
+			finished = true;
+			if (seq === waitSeq) setStartBusy(false);
+			return ok;
+		}
+
+		function fail(msg, info) {
+			setState(msg, true);
+			showDownHint(info || lastInfo);
+			return stop(false);
+		}
+
+		function nextTick() {
+			return sleep(POLL_MS).then(function () {
+				if (!dlgAlive() || seq !== waitSeq) return stop(false);
+				return tick();
+			});
+		}
+
+		function tick() {
+			if (!dlgAlive() || seq !== waitSeq) return Promise.resolve(stop(false));
+			var elapsed = Date.now() - t0;
+			if (elapsed > maxMs) {
+				return Promise.resolve(fail('拉起超时（' + Math.round(maxMs / 1000) + ' s）', lastInfo));
+			}
+			setState('正在拉起（' + Math.round(elapsed / 1000) + 's）…', false);
+			return fetchDescribe().then(function (info) {
+				if (!dlgAlive() || seq !== waitSeq) return stop(false);
+				if (!info || !info.ok) return nextTick();
+				lastInfo = info;
+				if (info.up) {
+					mountConnected(info);
+					return stop(true);
+				}
+				if (!info.starting && info.lastError && Date.now() - t0 >= EARLY_FAIL_MS) {
+					return fail('拉起失败：' + info.lastError, info);
+				}
+				return nextTick();
+			}, function () {
+				// 单次探测失败（网络抖动 / 服务重启中）先重试，直到超时
+				return nextTick();
+			});
+		}
+
+		return tick();
+	}
+
+	/**
+	 * 拉起实例：POST /api/ocis-dsh/start（必须带 X-OCIS-DSH: start）。
+	 * 成功（started / alreadyStarting / 已 up）后进入 waitForUp；失败显示服务端 error + 手工命令兜底。
+	 */
+	function start() {
+		if (!dlgAlive()) return Promise.resolve(false);
+		autoTriedThisOpen = true;
+		setStartBusy(true);
+		setState('正在拉起实例…', false);
+		return fetch('/api/ocis-dsh/start', {
+			method: 'POST',
+			headers: { 'X-OCIS-DSH': 'start' },
+			cache: 'no-store'
+		}).then(function (r) {
+			return r.text().then(function (text) {
+				var data = null;
+				try { data = JSON.parse(text); } catch (e) { data = null; }
+				return { status: r.status, ok: r.ok, data: data };
+			});
+		}).then(function (res) {
+			if (!dlgAlive()) { setStartBusy(false); return false; }
+			var info = res.data || {};
+			if (!res.ok || !info.ok) {
+				var reason = info.error || ('拉起请求失败（HTTP ' + res.status + '）');
+				setState(reason, true);
+				showDownHint(info);
+				setStartBusy(false);
+				return false;
+			}
+			lastInfo = info;
+			if (info.up) {
+				mountConnected(info);
+				return true;
+			}
+			if (info.started || info.alreadyStarting || info.starting) {
+				return waitForUp(MAX_WAIT_MS);
+			}
+			setState('拉起请求未被接受', true);
+			showDownHint(info);
+			setStartBusy(false);
+			return false;
+		}).catch(function (err) {
+			if (!dlgAlive()) { setStartBusy(false); return false; }
+			setState((err && err.message) || '拉起失败', true);
+			showDownHint(null);
+			setStartBusy(false);
+			return false;
+		});
 	}
 
 	function load() {
+		waitSeq++;
 		setState('检查 agent 实例…', false);
-		return fetch('/api/ocis-dsh?_=' + Date.now())
-			.then(function (r) { return r.json(); })
+		return fetchDescribe()
 			.then(function (info) {
+				if (!dlgAlive()) return;
 				if (!info || !info.ok) throw new Error('接口失败');
-				if (!info.up) {
-					setState('实例未启动（端口 ' + info.port + '）', true);
-					showHint('独立的 DSH 实例还没跑。\n\n在本机执行：\n  ' + info.start +
-						'\n\n启动后点右上角「刷新」。');
+				lastInfo = info;
+				if (info.up) {
+					mountConnected(info);
 					return info;
 				}
-				setState('已连接 · 端口 ' + info.port + ' · ' + (info.access || 'local'), false);
-				var frame = mountFrame(info.url);
-				if (frame && frame.title !== 'dsh-agent') frame.title = 'dsh-agent';
+				if (info.starting) {
+					setState('实例正在拉起…', false);
+					return waitForUp(MAX_WAIT_MS);
+				}
+				var autoEl = document.getElementById('ocisAiLabAuto');
+				var autoOn = autoEl ? !!autoEl.checked : readAutoPref();
+				if (autoOn && !autoTriedThisOpen) {
+					// 本次 open 只自动尝试一次，失败后交给用户点「拉起」
+					return start();
+				}
+				setState('实例未启动（端口 ' + info.port + '）', true);
+				showDownHint(info);
+				setStartBusy(false);
 				return info;
 			})
 			.catch(function (err) {
+				if (!dlgAlive()) return;
 				setState((err && err.message) || '读取失败', true);
 				showHint('读取 /api/ocis-dsh 失败：' + ((err && err.message) || ''));
+				setStartBusy(false);
 			});
 	}
 
 	function open() {
 		ensureDlg();
 		if (typeof jQuery === 'undefined') return;
+		autoTriedThisOpen = false;
+		dlgClosed = false;
+		waitSeq++;
+		setStartBusy(false);
 		jQuery('#' + DIALOG_ID).dialog('open');
 		load();
 	}
@@ -247,7 +495,11 @@
 		});
 	}
 
-	window.OcisAiLab = { open: open, reload: function () { return load(); } };
+	window.OcisAiLab = {
+		open: open,
+		reload: function () { return load(); },
+		start: function () { return start(); }
+	};
 
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 	else boot();
