@@ -317,7 +317,7 @@
 					state.minSupply = { on: true, nodes: set, pools: pools.length };
 					window.OcisMinSupply.applyNetwork(
 						{ caseName: caseN, poolSources: pools, nodes: nodes },
-						{ summary: '边界重建：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点' }
+						{ summary: '边界重建：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点', source: 'obs' }
 					);
 					try {
 						sessionStorage.setItem('ocisMinSupplySelection', JSON.stringify({
@@ -380,6 +380,52 @@
 
 	/** 结果预览：直接复用「优化调度」的预览（previewPlan → 热图 + 满足度），与那边完全一致。
 	 *  预览对象跟随「重建结果」下拉框；没选过就退回最近一次边界重建的结果。 */
+	var nonlinearJob = null;
+	async function runNonlinearRebuild() {
+		var sel = document.getElementById('ocisObsqReconSelect');
+		var rel = (sel && sel.value) || state.lastRebuildFile;
+		if (!rel) { setStatus('先运行 SLP 边界重建，或选择已有 SLP 结果', true); return; }
+		if (/nonlinear/i.test(rel)) { setStatus('请选择 SLP 初步重建结果作为初值', true); return; }
+		var caseN = caseName();
+		var button = document.getElementById('ocisObsqNonlinearBtn');
+		var cancel = document.getElementById('ocisObsqNonlinearCancel');
+		var payload = { case: caseN, file: rel };
+		payload.reachExchange = document.getElementById('ocisNonlinear_reachExchange').checked;
+		var probeHours = Number(document.getElementById('ocisNonlinear_hours').value);
+		if (probeHours > 0) payload.hours = probeHours;
+		['kp', 'ki', 'kd', 'maxDq', 'warmupHours', 'controlSec', 'solverSec'].forEach(function (key) {
+			payload[key] = Number(document.getElementById('ocisNonlinear_' + key).value);
+		});
+		button.disabled = true;
+		try {
+			setStatus('非线性重建：检查 SLP 初值与实测水深…', false);
+			var response = await fetch('/api/opt-milp/nonlinear-boundary', {
+				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+			});
+			var job = await response.json();
+			if (!response.ok) throw new Error(job.error || '启动失败');
+			nonlinearJob = job.id;
+			cancel.disabled = false;
+			while (job.status === 'running') {
+				setStatus('非线性重建 ' + Math.round((job.progress || 0) * 100) + '%：' + job.message, false);
+				await new Promise(function (resolve) { setTimeout(resolve, 1800); });
+				var poll = await fetch('/api/opt-milp/nonlinear-boundary/' + encodeURIComponent(job.id));
+				job = await poll.json();
+				if (!poll.ok) throw new Error(job.error || '查询失败');
+			}
+			if (job.status !== 'completed') throw new Error(job.error || job.message);
+			var result = job.result;
+			if (caseName() !== caseN) { setStatus('案例 ' + caseN + ' 的非线性重建已完成', false); return; }
+			if (result.improved) state.lastRebuildFile = result.file;
+			refreshReconFiles(result.improved ? result.file : rel);
+			setStatus('非线性重建完成：水深 RMSE ' + result.baseline.overall.rmse_m.toFixed(4) + ' → ' +
+				result.nonlinear.overall.rmse_m.toFixed(4) + ' m；独立回放 ΔQ=' + result.replayMaxDischargeDelta.toExponential(2) +
+				(result.improved ? '。已选择水动力实际流量结果。' : '。本次未改善基线，保留原 SLP 选择；需调整 PID 参数。') +
+			'指令、水深及验收报告已保存至 result_opt。' + (result.reachModel ? ' 每渠段侧向补水/分水：' + result.reachModel.reaches.length + ' 对。' : ''), !result.improved);
+		} catch (err) { setStatus('非线性重建：' + err.message, true); }
+		finally { nonlinearJob = null; button.disabled = false; cancel.disabled = true; }
+	}
+
 	function previewRebuild() {
 		var sel = document.getElementById('ocisObsqReconSelect');
 		var rel = (sel && sel.value) || state.recon.rel || state.lastRebuildFile || '';
@@ -917,7 +963,7 @@
 			if (layer && typeof layer.applyNetwork === 'function') {
 				layer.applyNetwork(
 					{ caseName: caseN, poolSources: pools, nodes: nodes },
-					{ summary: '实测最小供水网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点' }
+					{ summary: '实测最小供水网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点', source: 'obs' }
 				);
 
 			}
@@ -977,17 +1023,33 @@
 			'<button type="button" id="ocisObsqReconBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建结果的流量过程叠加到当前节点的实测过程线上">重建效果分析</button>' +
 			'<span id="ocisObsqReconHint"></span>' +
 			'</div>' +
+			'<details style="padding:6px 10px"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
+			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
+			'<label style="margin-left:10px">试算时长(h，0=全时段) <input id="ocisNonlinear_hours" type="number" min="0" step="1" value="0" style="width:65px"></label>' +
+			'<div style="display:flex;flex-wrap:wrap;gap:8px;padding:6px 0">' +
+			[['kp', 'Kp', 40], ['ki', 'Ki', 2], ['kd', 'Kd', 0], ['maxDq', '每控制步最大ΔQ', 0.1],
+			 ['warmupHours', '预热(h，12–24)', 12], ['controlSec', '控制步长(s)', 3600], ['solverSec', '求解步长(s)', 4]].map(function (p) {
+				return '<label>' + p[1] + ' <input id="ocisNonlinear_' + p[0] + '" type="number" min="0" step="any" value="' + p[2] + '" style="width:65px"></label>';
+			}).join('') + '</div><small>以所选 SLP 结果为初值。勾选每段侧向边界后，用下游闸前水深修正本段净分水/补水，主闸指令保留 SLP；否则修正同闸流量上限。先预热，再对比基线、PID 重建和独立回放。SLP 的 dN 汇总不重复下发。</small></details>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
 			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
+			'<button type="button" id="ocisObsqNonlinearBtn" class="ocis-obsq-stylebtn" title="利用所选 SLP 结果，调用水动力模型与 PID 工具进行非线性边界重建">非线性重建</button>' +
+			'<button type="button" id="ocisObsqNonlinearCancel" class="ocis-obsq-stylebtn" disabled>取消重建</button>' +
 			'<button type="button" id="ocisObsqNetMgrBtn" class="ocis-obsq-stylebtn" title="最小供水网络管理：选择当前网络">网络管理</button>' +
 			'<button type="button" id="ocisObsqPreviewBtn" class="ocis-obsq-stylebtn" title="预览边界重建的完整流量方案">结果预览</button>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
 		document.body.appendChild(dlg);
+		dlg.querySelector('#ocisObsqNonlinearBtn').addEventListener('click', runNonlinearRebuild);
+		dlg.querySelector('#ocisObsqNonlinearCancel').addEventListener('click', function () {
+			if (nonlinearJob) fetch('/api/opt-milp/nonlinear-boundary/' + encodeURIComponent(nonlinearJob) + '/cancel', { method: 'POST' })
+				.then(function (r) { if (!r.ok) throw new Error('取消失败'); setStatus('正在取消并释放水动力会话…', false); })
+				.catch(function (e) { setStatus(e.message, true); });
+		});
 
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {

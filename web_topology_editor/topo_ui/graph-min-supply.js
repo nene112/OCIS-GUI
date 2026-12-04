@@ -19,17 +19,19 @@
 
 	var state = {
 		active: false,
-		showOutside: true,
+		showOutside: false,
 		snap: null,
 		keep: null,
 		labels: [],
 		timer: 0,
 		raf: 0,
-		selection: null
+		selection: null,
+		minSource: 'off'
 	};
+	var MIN_SRC_KEY = 'ocisMinSupplySource';
 
 	try {
-		if (localStorage.getItem(OUTSIDE_KEY) === '0') state.showOutside = false;
+		if (localStorage.getItem(OUTSIDE_KEY) === '1') state.showOutside = true;
 	} catch (e) { /* ignore */ }
 
 	function remember(caseName, body) {
@@ -400,6 +402,11 @@
 			var box = menu.querySelector('input[data-layer="' + key + '"]');
 			if (box) box.checked = !!map[key];
 		});
+		var radioSrc = state.active ? state.minSource : 'off';
+		var radios = menu.querySelectorAll('input[data-minsrc]');
+		for (var ri = 0; ri < radios.length; ++ri) {
+			radios[ri].checked = radios[ri].getAttribute('data-minsrc') === radioSrc;
+		}
 	}
 
 	function nodeVisible(ref) {
@@ -437,6 +444,127 @@
 		notifyVisibility();
 	}
 
+	function currentCaseName() {
+		var params = new URLSearchParams(window.location.search);
+		return String(params.get('data') || window.__ocisCurrentCaseName || '').trim();
+	}
+
+	function setMinSource(src) {
+		state.minSource = (src === 'obs' || src === 'demand') ? src : 'off';
+		try { localStorage.setItem(MIN_SRC_KEY, state.minSource); } catch (e) { /* ignore */ }
+	}
+
+	function fetchRegistryList(caseName) {
+		return fetch('/api/opt-milp/min-supply/networks?case=' + encodeURIComponent(caseName)).then(function (res) { return res.json(); });
+	}
+
+	function fetchRegistryItem(caseName, id) {
+		return fetch('/api/opt-milp/min-supply/network?case=' + encodeURIComponent(caseName) + '&id=' + encodeURIComponent(id)).then(function (res) { return res.json(); });
+	}
+
+	function activateNetwork(caseName, id) {
+		return fetch('/api/opt-milp/min-supply/active', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ case: caseName, id: id })
+		}).then(function (res) { return res.json(); });
+	}
+
+	function applyRegistryItem(item, caseName, opts) {
+		opts = opts || {};
+		var nodes = (item && item.nodes) || [];
+		var pools = (item && item.poolSources) || [];
+		if (!nodes.length) throw new Error('网络为空（节点数为 0）');
+		applyNetwork({ caseName: caseName, poolSources: pools, nodes: nodes }, {
+			summary: opts.summary || item.summary || item.name,
+			source: opts.source || item.source
+		});
+		setMinSource(opts.source || item.source || 'obs');
+		syncLayerChecks();
+	}
+
+	/**
+	 * 选择最小供水网络来源（写进服务端 registry 的 activeId，刷新后自动恢复）：
+	 *   off    —— 不筛选（显示全部节点）
+	 *   obs    —— 用「实测」推导的网络（实测质量检查算过并登记的那份）
+	 *   demand —— 按案例需水文件现算，登记成「需求网络」
+	 */
+	function selectMinSupplySource(src) {
+		var caseName = currentCaseName();
+		if (!caseName) throw new Error('请先打开工程');
+		if (src === 'off') {
+			setMinSource('off');
+			clear();
+			syncLayerChecks();
+			return Promise.resolve(false);
+		}
+		if (src === 'obs') {
+			return fetchRegistryList(caseName).then(function (list) {
+				var items = (list && list.items) || [];
+				var cand = null;
+				for (var i = 0; i < items.length; ++i) {
+					if (items[i].source !== 'obs') continue;
+					if (!cand || items[i].active) cand = items[i];
+				}
+				if (!cand) throw new Error('还没有实测网络：先在「实测质量检查」里点「最小供水网络」算一次');
+				return fetchRegistryItem(caseName, cand.id).then(function (item) {
+					if (!item || item.ok === false) throw new Error((item && item.error) || '读取实测网络失败');
+					applyRegistryItem(item, caseName, { source: 'obs' });
+					activateNetwork(caseName, item.id).catch(function () { /* ignore */ });
+					return true;
+				});
+			});
+		}
+		// demand：现算需求网络并登记
+		return fetchMinSupply(caseName).then(function (body) {
+			var nodes = (body && body.selectedNodes) || [];
+			var pools = [];
+			((body && body.selectedPools) || []).forEach(function (p) { if (p && p.source) pools.push(String(p.source)); });
+			if (!nodes.length) throw new Error((body && body.summary) || '需水文件里没有正的需水');
+			var dsum = (body.summary || '需水网络') +
+				(body.demandFile ? ' · ' + String(body.demandFile).replace(/^.*[\\/]/, '') : '');
+			return fetch('/api/opt-milp/min-supply/networks', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					case: caseName,
+					name: '需求网络 · ' + caseName,
+					source: 'demand',
+					poolSources: pools,
+					nodes: nodes,
+					summary: dsum,
+					activate: true
+				})
+			}).then(function (res) { return res.json(); }).then(function (saved) {
+				if (!saved || saved.ok === false) throw new Error((saved && saved.error) || '登记需求网络失败');
+				applyNetwork({ caseName: caseName, poolSources: pools, nodes: nodes }, { summary: dsum, source: 'demand' });
+				setMinSource('demand');
+				syncLayerChecks();
+				return true;
+			});
+		});
+	}
+
+	/** 刷新/打开工程后：恢复服务端登记的当前最小供水网络。 */
+	function restoreActiveNetwork() {
+		var caseName = currentCaseName();
+		if (!caseName) return Promise.resolve(false);
+		return fetch('/api/opt-milp/min-supply/network?case=' + encodeURIComponent(caseName))
+			.then(function (res) { return res.json(); })
+			.then(function (pack) {
+				var item = pack && pack.active;
+				if (!item || !item.nodes || !item.nodes.length) {
+					setMinSource('off');
+					syncLayerChecks();
+					return false;
+				}
+				var src = item.source === 'demand' ? 'demand' : 'obs';
+				applyRegistryItem(item, caseName, { source: src });
+				return true;
+			})
+			.catch(function () { return false; });
+	}
+
 	function ensureLayer() {
 		if (document.getElementById('ocisLayerDock')) return;
 		var dock = document.createElement('div');
@@ -451,8 +579,10 @@
 			'<label><input type="checkbox" data-layer="center"> 缩放中心</label>' +
 			'<div class="ocis-layer-sep"></div>' +
 			'<div class="ocis-layer-title">最小供水网络</div>' +
-			'<label><input type="checkbox" data-layer="minSupply"> 只看最小供水网络</label>' +
-			'<label><input type="checkbox" data-layer="outside"> 同时显示之外网络</label>' +
+			'<label class="ocis-layer-radio"><input type="radio" name="ocisMinSupplySource" data-minsrc="off" checked> 不筛选</label>' +
+			'<label class="ocis-layer-radio"><input type="radio" name="ocisMinSupplySource" data-minsrc="obs"> 实测网络</label>' +
+			'<label class="ocis-layer-radio"><input type="radio" name="ocisMinSupplySource" data-minsrc="demand"> 需求网络</label>' +
+			'<label><input type="checkbox" data-layer="outside"> 同时显示之外网络（看全节点）</label>' +
 			'<button type="button" class="ocis-layer-action" data-layer="resetCenter">重置中心</button>' +
 			'</div>';
 		sideHost().appendChild(dock);
@@ -465,6 +595,15 @@
 		dock.addEventListener('change', function (ev) {
 			var box = ev.target;
 			if (!box || !box.getAttribute) return;
+			var minSrc = box.getAttribute('data-minsrc');
+			if (minSrc) {
+				selectMinSupplySource(minSrc).catch(function (err) {
+					chip(err && err.message ? err.message : '最小供水网络失败', true);
+					state.minSource = 'off';
+					syncLayerChecks();
+				});
+				return;
+			}
 			var key = box.getAttribute('data-layer');
 			var spatial = window.__ocisSpatial;
 			if (key === 'shp' && spatial && spatial.setShowShpLayer) spatial.setShowShpLayer(!!box.checked);
@@ -585,8 +724,10 @@
 		apply(nodes);
 		state.selection = { caseName: caseName, poolSources: pools, nodes: nodes };
 		try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state.selection)); } catch (e) { /* ignore */ }
+		if (meta.source === 'obs' || meta.source === 'demand') setMinSource(meta.source);
 		var label = meta.summary || ('最小供水网络 ' + pools.length + ' 渠段 / ' + nodes.length + ' 节点');
 		chip(label, !!meta.capacityInfeasible);
+		syncLayerChecks();
 		syncButton(true);
 		if (state.timer) clearInterval(state.timer);
 		state.timer = setInterval(paint, 800);
@@ -632,6 +773,16 @@
 		ensureLayer();
 		var flag = '';
 		try { flag = new URLSearchParams(window.location.search).get('minSupply') || ''; } catch (e) { flag = ''; }
+		// 刷新后默认恢复"当前"最小供水网络（服务端 registry.active）
+		if (flag !== '1') {
+			(function restoreWhenReady(tries) {
+				var graph = graphOf();
+				var ready = graph && typeof graph.activeNodeIds === 'function' && graph.numNodes > 0;
+				if (ready) { restoreActiveNetwork(); return; }
+				if (tries > 80) return;
+				setTimeout(function () { restoreWhenReady(tries + 1); }, 250);
+			})(0);
+		}
 		if (flag !== '1') return;
 		var tries = 0;
 		var timer = setInterval(function () {
@@ -697,7 +848,10 @@
 			if (!state.active || !state.selection) return null;
 			if (!state.selection.poolSources || !state.selection.poolSources.length) return null;
 			return state.selection;
-		}
+		},
+		minSource: function () { return state.active ? state.minSource : 'off'; },
+		selectSource: selectMinSupplySource,
+		restoreActive: restoreActiveNetwork
 	};
 
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
