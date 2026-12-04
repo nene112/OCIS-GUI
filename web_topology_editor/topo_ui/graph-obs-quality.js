@@ -463,9 +463,16 @@
 	function updateReconBtn() {
 		var btn = document.getElementById('ocisObsqReconBtn');
 		var sel = document.getElementById('ocisObsqReconSelect');
+		var simBtn = document.getElementById('ocisObsqSimBtn');
 		if (!btn) return;
 		var has = !!(sel && sel.value);
 		btn.disabled = !has;
+		if (simBtn) {
+			simBtn.disabled = !has;
+			simBtn.title = has
+				? '把所选重建边界（' + sel.value + '）作为 3D 仿真闸门目标，在 3D 界面自动开算'
+				: '先在 result_opt 里选择一份重建结果';
+		}
 		btn.textContent = (state.recon.active && has) ? '取消分析' : '重建效果分析';
 		// 未选重建结果时隐藏 NSE/R²/KGE 三列（全是没有意义的“—”），把宽度还给主表
 		var dlg = document.getElementById('ocisObsQualityDlg');
@@ -1050,6 +1057,7 @@
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
 			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
 			'<button type="button" id="ocisObsqNonlinearBtn" class="ocis-obsq-stylebtn" title="利用所选 SLP 结果，调用水动力模型与 PID 工具进行非线性边界重建">非线性重建</button>' +
+			'<button type="button" id="ocisObsqSimBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建边界（result_opt 的 action_reconstruct_*.csv）作为 3D 仿真闸门目标，在 3D 界面自动开算">仿真</button>' +
 			'<button type="button" id="ocisObsqNonlinearCancel" class="ocis-obsq-stylebtn" disabled style="display:none">取消重建</button>' +
 			'</div>' +
 			'<span id="ocisObsqHint"></span>' +
@@ -1081,6 +1089,10 @@
 		dlg.querySelector('#ocisObsqMinSupplyBtn').addEventListener('click', function (ev) {
 			ev.stopPropagation();
 			computeMinSupply();
+		});
+		dlg.querySelector('#ocisObsqSimBtn').addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			openReconSimulation();
 		});
 		dlg.querySelector('#ocisObsqStyleBtn').addEventListener('click', function (ev) {
 			ev.stopPropagation();
@@ -1146,6 +1158,32 @@
 	}
 
 	/** 「设置」小窗：环大小 + 四级颜色，改完立即生效并记住。 */
+	/** 打开 3D 仿真：把当前选中的重建边界作为调度方案（闸门流量过程）传给 3D 界面并自动开算。 */
+	function openReconSimulation() {
+		var sel = document.getElementById('ocisObsqReconSelect');
+		var rel = (sel && sel.value) || state.recon.rel || state.lastRebuildFile || '';
+		if (!rel) {
+			setStatus('先在 result_opt 里选择一份重建结果（或先跑一次边界重建）', true);
+			return;
+		}
+		var caseN = caseName();
+		if (!caseN) {
+			setStatus('请先打开工程', true);
+			return;
+		}
+		var url = '/gouqu1.html?username=guest' +
+			'&simcase=' + encodeURIComponent(caseN) +
+			'&simplan=' + encodeURIComponent(rel) +
+			'&autoplay=1';
+		var w = window.open(url, '_blank');
+		if (!w) {
+			setStatus('浏览器拦截了新窗口：请允许弹窗后重试', true);
+			return;
+		}
+		try { w.focus(); } catch (e) { /* ignore */ }
+		setStatus('已打开 3D 仿真：载入 ' + rel + '，套用重建边界后自动开算', false);
+	}
+
 	function openStylePop() {
 		var old = document.getElementById('ocisObsqStylePop');
 		if (old) { old.remove(); return; }
