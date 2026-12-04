@@ -32,6 +32,8 @@
 	/** 节点标盘选中的结果文件（按案例记住）；空串 = 自动取 result_opt 最新。 */
 	var RESULT_REL_KEY = 'ocisNodeResultRel:';
 	var RESULT_LIST_TTL = 60000;
+	/** 节点标盘方案下拉：只保留这一份重建结果（不存在时回退最新 6 份，避免空白）。 */
+	var RESULT_ALLOWLIST = ['result_opt/action_reconstruct_20261203162600.csv'];
 
 	var KIND_TEXT = {
 		'type-0': '水源',
@@ -717,6 +719,25 @@
 		document.body.appendChild(dl);
 	}
 
+	/** 当前下拉候选（已按输入过滤，最多 40 条）。 */
+	function filteredFiles(query) {
+		var list = state.resultList || [];
+		var q = String(query || '').trim().toLowerCase();
+		if (!q) return list.slice(0, 40);
+		var tokens = q.split(/\s+/).filter(Boolean);
+		var out = [];
+		for (var i = 0; i < list.length && out.length < 40; ++i) {
+			var f = list[i];
+			var hay = (String(f.rel) + ' ' + String(f.name || '') + ' ' + resultFileInfo(f.rel).source).toLowerCase();
+			var ok = true;
+			for (var k = 0; k < tokens.length; ++k) {
+				if (hay.indexOf(tokens[k]) < 0) { ok = false; break; }
+			}
+			if (ok) out.push(f);
+		}
+		return out;
+	}
+
 	function fillResultOptions(files) {
 		var dl = document.getElementById('nvc-src-list');
 		if (!dl) return;
@@ -767,6 +788,14 @@
 					if (/duration|lbbd|meta|debug/i.test(String(f.name || rel))) return;
 					push(f);
 				});
+				var allow = RESULT_ALLOWLIST.filter(function (rel) {
+					return out.some(function (x) { return x.rel === rel; });
+				});
+				if (allow.length) {
+					out = out.filter(function (x) { return allow.indexOf(x.rel) >= 0; });
+				} else {
+					out = out.slice(0, 6);
+				}
 				state.resultList = out;
 				state.resultListAt = Date.now();
 				fillResultOptions(out);
@@ -789,17 +818,106 @@
 		resultBar.id = 'ocisNodeResultBar';
 		resultBar.innerHTML = '' +
 			'<span class="onr-k">节点标盘方案</span>' +
-			'<input class="onr-i" type="text" list="nvc-src-list" placeholder="自动（最新结果）" spellcheck="false" autocomplete="off"' +
+			'<input class="onr-i" type="text" placeholder="自动（最新结果）" spellcheck="false" autocomplete="off" aria-haspopup="listbox" aria-expanded="false"' +
 			' title="选择节点标盘统一显示的结果文件：可输入关键字模糊筛选（优化调度 action_* / 边界重建 action_reconstruct_*、depth_* 等）">' +
 			'<button type="button" class="onr-auto" title="自动：使用 result_opt 里最新的结果文件">自动</button>';
 		document.body.appendChild(resultBar);
 		var input = resultBar.querySelector('.onr-i');
 		var autoBtn = resultBar.querySelector('.onr-auto');
-		input.addEventListener('focus', function () { ensureResultFileList(true); });
-		input.addEventListener('keydown', function (ev) {
-			if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+		var menu = document.createElement('div');
+		menu.className = 'onr-menu';
+		menu.hidden = true;
+		resultBar.appendChild(menu);
+		var activeIdx = -1;
+		var timer = 0;
+
+		function closeMenu() { menu.hidden = true; activeIdx = -1; input.setAttribute('aria-expanded', 'false'); }
+		function choose(rel) {
+			input.value = rel || '';
+			closeMenu();
+			setResultRel(rel || '');
+		}
+		function renderMenu() {
+			var files = filteredFiles(input.value);
+			menu.innerHTML = '';
+			if (!files.length) {
+				var empty = document.createElement('div');
+				empty.className = 'onr-item is-empty';
+				empty.textContent = state.resultList ? '没有匹配的结果文件' : '正在读取结果文件…';
+				menu.appendChild(empty);
+				menu.hidden = false;
+				input.setAttribute('aria-expanded', 'true');
+				return;
+			}
+			var frag = document.createDocumentFragment();
+			var auto = document.createElement('button');
+			auto.type = 'button';
+			auto.className = 'onr-item is-auto';
+			auto.textContent = '自动（最新结果）';
+			auto.addEventListener('mousedown', function (ev) { ev.preventDefault(); choose(''); });
+			frag.appendChild(auto);
+			files.forEach(function (file) {
+				var b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'onr-item';
+				var info = resultFileInfo(file.rel);
+				var tag = document.createElement('span');
+				tag.className = 'onr-tag';
+				tag.textContent = info.source;
+				var name = document.createElement('span');
+				name.className = 'onr-name';
+				name.textContent = file.name || baseName(file.rel);
+				b.appendChild(tag);
+				b.appendChild(name);
+				b.title = file.rel;
+				b.addEventListener('mousedown', function (ev) { ev.preventDefault(); choose(file.rel); });
+				frag.appendChild(b);
+			});
+			menu.appendChild(frag);
+			menu.hidden = false;
+			input.setAttribute('aria-expanded', 'true');
+			activeIdx = -1;
+		}
+		function moveActive(delta) {
+			var items = menu.querySelectorAll('.onr-item:not(.is-empty)');
+			if (!items.length) return;
+			activeIdx = (activeIdx + delta + items.length) % items.length;
+			for (var i = 0; i < items.length; ++i) items[i].classList.toggle('is-active', i === activeIdx);
+			items[activeIdx].scrollIntoView({ block: 'nearest' });
+		}
+		input.addEventListener('focus', function () {
+			renderMenu();
+			ensureResultFileList(true).then(function () { if (!menu.hidden) renderMenu(); });
 		});
-		input.addEventListener('change', function () { setResultRel(input.value); });
+		input.addEventListener('click', function () {
+			if (menu.hidden) {
+				renderMenu();
+				ensureResultFileList(true).then(function () { if (!menu.hidden) renderMenu(); });
+			}
+		});
+		input.addEventListener('input', function () {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(function () {
+				ensureResultFileList(false).then(renderMenu);
+			}, 80);
+		});
+		input.addEventListener('keydown', function (ev) {
+			if (ev.key === 'ArrowDown') { ev.preventDefault(); if (menu.hidden) renderMenu(); else moveActive(1); }
+			else if (ev.key === 'ArrowUp') { ev.preventDefault(); if (menu.hidden) renderMenu(); else moveActive(-1); }
+			else if (ev.key === 'Enter') {
+				ev.preventDefault();
+				var items = menu.querySelectorAll('.onr-item:not(.is-empty)');
+				if (!menu.hidden && activeIdx >= 0 && items[activeIdx]) {
+					var rel = items[activeIdx].classList.contains('is-auto') ? ''
+						: (items[activeIdx].title || '');
+					choose(rel);
+				} else { choose(input.value); }
+			} else if (ev.key === 'Escape') { ev.preventDefault(); closeMenu(); }
+		});
+		input.addEventListener('blur', function () { setTimeout(closeMenu, 120); });
+		input.addEventListener('change', function () {
+			if (menu.hidden) setResultRel(input.value);
+		});
 		autoBtn.addEventListener('click', function (ev) {
 			ev.stopPropagation();
 			input.value = '';
