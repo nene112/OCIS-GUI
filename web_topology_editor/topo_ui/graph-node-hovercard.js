@@ -29,6 +29,9 @@
 	var SNAPSHOT_TTL_MS = 15000;
 	var LIVE_TTL_MS = 12000;
 	var SKIP_KINDS = {};
+	/** 节点标盘选中的结果文件（按案例记住）；空串 = 自动取 result_opt 最新。 */
+	var RESULT_REL_KEY = 'ocisNodeResultRel:';
+	var RESULT_LIST_TTL = 60000;
 
 	var KIND_TEXT = {
 		'type-0': '水源',
@@ -65,7 +68,15 @@
 		pinned: [],
 		plan: null,
 		planKey: '',
-		planWait: null
+		planWait: null,
+		resultRel: '',
+		resultList: null,
+		resultListAt: 0,
+		resultListWait: null,
+		obsMap: null,
+		obsMapWait: null,
+		obsSeries: Object.create(null),
+		obsSeriesWait: Object.create(null)
 	};
 
 	/* ------------------------------------------------------------------ utils */
@@ -410,6 +421,11 @@
 			'<button type="button" class="nvc-x" title="关闭" hidden>×</button>' +
 			'</div>' +
 			'<div class="nvc-sep"></div>' +
+			'<div class="nvc-src">' +
+			'<span class="nvc-src-k">结果</span>' +
+			'<input class="nvc-src-i" type="text" list="nvc-src-list" placeholder="自动（最新结果）" spellcheck="false" autocomplete="off" title="选择节点标盘显示的结果文件：可输入关键字模糊筛选（优化调度 action_* / 边界重建 action_reconstruct_*、depth_* 等）">' +
+			'<button type="button" class="nvc-src-auto" title="自动：使用 result_opt 里最新的结果文件">自动</button>' +
+			'</div>' +
 			'<div class="nvc-ends" hidden></div>' +
 			'<div class="nvc-metrics">' +
 			'<div class="nvc-row" data-k="flow" style="--d:40ms">' +
@@ -424,6 +440,11 @@
 			'<div class="nvc-track"><i class="nvc-fill"></i></div>' +
 			'<div class="nvc-sub"></div>' +
 			'</div>' +
+			'</div>' +
+			'<div class="nvc-res-row" data-k="res">' +
+			'<div class="nvc-line"><span class="nvc-k">结果 / 实测</span>' +
+			'<span class="nvc-v"><b class="nvc-res-v">—</b><i class="nvc-res-unit"></i></span></div>' +
+			'<div class="nvc-sub nvc-res-sub is-empty">选择结果文件…</div>' +
 			'</div>' +
 			'<div class="nvc-fold" data-fold="flow">' +
 			'<button type="button" class="nvc-fold-h" aria-expanded="true"><span>流量</span><i class="nvc-fold-unit">m³/s</i></button>' +
@@ -451,12 +472,18 @@
 			irrSub: el.querySelector('[data-k="irr"] .nvc-sub'),
 			foot: el.querySelector('.nvc-foot-text'),
 			liveDot: el.querySelector('.nvc-live'),
+			srcInput: el.querySelector('.nvc-src-i'),
+			resK: el.querySelector('[data-k="res"] .nvc-k'),
+			resVal: el.querySelector('[data-k="res"] .nvc-res-val, [data-k="res"] .nvc-res-v'),
+			resUnit: el.querySelector('[data-k="res"] .nvc-res-unit'),
+			resSub: el.querySelector('[data-k="res"] .nvc-sub'),
 			ends: el.querySelector('.nvc-ends'),
 			chart: el.querySelector('.nvc-chart'),
 			close: el.querySelector('.nvc-x')
 		};
 		bindCardDrag(el);
 		bindCardResize(el);
+		bindResultPicker(el);
 		bindFolds(el);
 		bindChartLegend(el);
 		return el;
@@ -510,6 +537,16 @@
 
 		var rows = state.cardRows;
 		var kindText = KIND_TEXT[info.tag] || info.kind || '节点';
+		if (rows.srcInput) {
+			var curRel = selectedResultRel();
+			if (document.activeElement !== rows.srcInput && rows.srcInput.value !== curRel) {
+				rows.srcInput.value = curRel;
+			}
+			rows.srcInput.title = curRel
+				? '当前结果文件：' + curRel + '（输入可模糊筛选）'
+				: '自动使用 result_opt 里最新的结果文件；输入关键字可切换';
+			ensureResultFileList(false);
+		}
 
 		state.card.classList.toggle('is-canal', !!info.isCanal);
 		state.card.classList.add('has-chart');
@@ -637,8 +674,292 @@
 	}
 
 	function selectedResultRel() {
-		var sel = document.getElementById('optMilpResultFile');
-		return sel ? String(sel.value || '').trim() : '';
+		// 顶部拓扑页优先用标盘自己的选择（按案例记忆）
+		if (state.resultRel) return state.resultRel;
+		try {
+			var saved = localStorage.getItem(RESULT_REL_KEY + caseName());
+			if (saved) return String(saved).trim();
+		} catch (e) { /* ignore */ }
+		// 旧的优化调度窗口下拉（存在且非空时才用，兼容 3D 内嵌场景）
+		var legacy = document.getElementById('optMilpResultFile');
+		var legacyRel = legacy ? String(legacy.value || '').trim() : '';
+		return legacyRel;
+	}
+
+	function baseName(rel) {
+		return String(rel || '').replace(/^.*[\\/]/, '');
+	}
+
+	/** 结果文件 → 指标类型 + 来源标签（优化调度 / 边界重建·流量 / 边界重建·水深 / …）。 */
+	function resultFileInfo(rel) {
+		var name = baseName(rel);
+		var relText = String(rel || '').replace(/\\/g, '/');
+		if (/^opt_milp\//.test(relText)) {
+			if (/action_td/i.test(name)) return { kind: 'flow', source: '优化调度·SLP' };
+			return { kind: 'flow', source: '优化调度' };
+		}
+		if (/^depth|^level|^stage/i.test(name)) return { kind: 'level', source: '边界重建·水深' };
+		if (/^flow_baseline/i.test(name)) return { kind: 'flow', source: '边界重建·流量' };
+		if (/action_reconstruct|block_reconstruct|action_td_reconstruct/i.test(name)) return { kind: 'flow', source: '边界重建' };
+		if (/command/i.test(name)) return { kind: 'flow', source: '重建·指令' };
+		if (/^action/i.test(name)) return { kind: 'flow', source: '优化调度' };
+		if (/reconstruct/i.test(name)) return { kind: 'flow', source: '边界重建' };
+		return { kind: 'flow', source: '结果' };
+	}
+
+	function resultKind() {
+		return resultFileInfo(selectedResultRel()).kind;
+	}
+
+	function setResultRel(rel) {
+		state.resultRel = String(rel || '').trim();
+		try {
+			if (state.resultRel) localStorage.setItem(RESULT_REL_KEY + caseName(), state.resultRel);
+			else localStorage.removeItem(RESULT_REL_KEY + caseName());
+		} catch (e) { /* ignore */ }
+		state.plan = null;
+		state.planKey = '';
+		state.planWait = null;
+		refreshPinnedCharts();
+		updateCardContent(true);
+	}
+
+	function ensureSrcList() {
+		if (document.getElementById('nvc-src-list')) return;
+		var dl = document.createElement('datalist');
+		dl.id = 'nvc-src-list';
+		document.body.appendChild(dl);
+	}
+
+	function fillResultOptions(files) {
+		var dl = document.getElementById('nvc-src-list');
+		if (!dl) return;
+		dl.innerHTML = '';
+		(files || []).forEach(function (f) {
+			if (!f || !f.rel) return;
+			var info = resultFileInfo(f.rel);
+			var opt = document.createElement('option');
+			opt.value = f.rel;
+			opt.label = '[' + info.source + '] ' + (f.name || baseName(f.rel)) + (f.tag ? ' · ' + f.tag : '');
+			dl.appendChild(opt);
+		});
+	}
+
+	function ensureResultFileList(force) {
+		var now = Date.now();
+		if (!force && state.resultList && now - state.resultListAt < RESULT_LIST_TTL) {
+			return Promise.resolve(state.resultList);
+		}
+		if (state.resultListWait) return state.resultListWait;
+		var name = caseName();
+		function listOf(dir) {
+			return fetch('/api/schedule-files?case=' + encodeURIComponent(name) + '&dir=' + dir, { cache: 'no-store' })
+				.then(function (r) { return r.json(); })
+				.then(function (data) { return (data && data.files) || []; })
+				.catch(function () { return []; });
+		}
+		state.resultListWait = Promise.all([listOf('result_opt'), listOf('opt_milp')])
+			.then(function (arrs) {
+				var out = [];
+				var seen = Object.create(null);
+				function push(f) {
+					if (!f || !f.rel || seen[f.rel]) return;
+					seen[f.rel] = true;
+					out.push(f);
+				}
+				// 边界重建/重建结果（result_opt）
+				(arrs[0] || []).forEach(function (f) {
+					if (!f || !f.rel || /command/i.test(String(f.name || f.rel))) return;
+					push(f);
+				});
+				// 优化调度 SLP 结果（opt_milp/action_*.csv）
+				(arrs[1] || []).forEach(function (f) {
+					if (!f || !f.rel) return;
+					var rel = String(f.rel).replace(/\\/g, '/');
+					if (!/^opt_milp\//.test(rel)) return;
+					if (!/action/i.test(String(f.name || rel))) return;
+					if (/duration|lbbd|meta|debug/i.test(String(f.name || rel))) return;
+					push(f);
+				});
+				state.resultList = out;
+				state.resultListAt = Date.now();
+				fillResultOptions(out);
+				return out;
+			})
+			.catch(function () { return []; })
+			.then(function (files) {
+				state.resultListWait = null;
+				return files;
+			});
+		return state.resultListWait;
+	}
+
+	function bindResultPicker(card) {
+		ensureSrcList();
+		var input = card.querySelector('.nvc-src-i');
+		if (!input || input.__nvcBound) return;
+		input.__nvcBound = true;
+		input.addEventListener('focus', function () { ensureResultFileList(true); });
+		input.addEventListener('keydown', function (ev) {
+			if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+		});
+		input.addEventListener('change', function () {
+			setResultRel(input.value);
+		});
+		var autoBtn = card.querySelector('.nvc-src-auto');
+		if (autoBtn && !autoBtn.__nvcBound) {
+			autoBtn.__nvcBound = true;
+			autoBtn.addEventListener('click', function (ev) {
+				ev.stopPropagation();
+				input.value = '';
+				setResultRel('');
+			});
+		}
+	}
+
+	/* ---------- 实测数据（节点 → 观测站 → 流量/水位过程） ---------- */
+	function ensureObsQualityMap() {
+		if (state.obsMap) return Promise.resolve(state.obsMap);
+		if (state.obsMapWait) return state.obsMapWait;
+		state.obsMapWait = fetch('/api/obs-quality?case=' + encodeURIComponent(caseName()), { cache: 'no-store' })
+			.then(function (r) { return r.json(); })
+			.then(function (data) {
+				var map = Object.create(null);
+				((data && data.items) || []).forEach(function (it) {
+					if (it && it.node && it.stationId) map[String(it.node).trim()] = it;
+				});
+				if (Object.keys(map).length) state.obsMap = map;
+				state.obsMapWait = null;
+				return map;
+			})
+			.catch(function () { state.obsMapWait = null; return Object.create(null); });
+		return state.obsMapWait;
+	}
+
+	function fmtLocal(ms) {
+		var d = new Date(Number(ms));
+		if (!isFinite(d.getTime())) return '';
+		function p2(n) { return (n < 10 ? '0' : '') + n; }
+		return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' +
+			p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+	}
+
+	/** 结果文件的绝对起点（ms）：t0 是 ISO 起始时刻，times 是相对它的秒偏移。 */
+	function planBaseMs(plan) {
+		if (!plan) return null;
+		var t0 = Date.parse(String(plan.t0 || ''));
+		if (isFinite(t0)) return t0;
+		var labels = plan.timeLabels || [];
+		if (labels.length) {
+			var p = Date.parse(String(labels[0]));
+			if (isFinite(p)) return p;
+		}
+		return null;
+	}
+
+	function planAbsTimes(plan) {
+		var times = ((plan && plan.times) || []).map(Number);
+		var base = planBaseMs(plan);
+		if (base == null) return times;
+		return times.map(function (t) { return base + t * 1000; });
+	}
+
+	/** 结果文件时间范围（ms）；没有就用默认调度窗口。 */
+	function planRange(plan) {
+		var abs = planAbsTimes(plan);
+		if (abs.length < 2) return null;
+		var a = abs[0];
+		var b = abs[abs.length - 1];
+		if (!isFinite(a) || !isFinite(b) || b <= a) return null;
+		return { startMs: a, endMs: b };
+	}
+
+	function loadObsSeries(name, plan) {
+		var w = readObsWindow();
+		var range = planRange(plan);
+		var key = caseName() + '|' + name + '|' + (range ? ('plan' + range.startMs + '-' + range.endMs) : (w.start + '|' + w.hours));
+		if (state.obsSeries[key]) return Promise.resolve(state.obsSeries[key]);
+		if (state.obsSeriesWait[key]) return state.obsSeriesWait[key];
+		var p = ensureObsQualityMap().then(function (map) {
+			var item = map[String(name || '').trim()];
+			if (!item || !item.stationId) return null;
+			return ensureObsWindow().then(function (win) {
+				var startMs = range ? range.startMs : parseLocalMs(win.start);
+				var endMs = range ? range.endMs : (startMs != null ? startMs + Number(win.hours) * 3600000 : null);
+				var q = '/api/obs-quality/series?case=' + encodeURIComponent(caseName()) +
+					'&station_id=' + encodeURIComponent(item.stationId);
+				if (startMs != null) {
+					q += '&start=' + encodeURIComponent(fmtLocal(startMs)) +
+						'&end=' + encodeURIComponent(fmtLocal(endMs));
+				}
+				return fetch(q, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (body) {
+					if (!body || body.ok === false) return null;
+					var out = { flow: null, level: null };
+					(body.series || []).forEach(function (s) {
+						if (!s || !s.points || !s.points.length) return;
+						if (s.metric === 'flow') out.flow = s.points;
+						else if (s.metric === 'level_up' && !out.level) out.level = s.points;
+					});
+					return out;
+				});
+			});
+		}).catch(function () { return null; });
+		state.obsSeriesWait[key] = p;
+		p.then(function (val) {
+			state.obsSeries[key] = val;
+			delete state.obsSeriesWait[key];
+		});
+		return p;
+	}
+
+	function paintResultRow(card, info, plan) {
+		if (!card || !info || info.isCanal) return;
+		var rows = state.cardRows;
+		if (!rows || !rows.resVal) return;
+		var rel = selectedResultRel();
+		var sig = String(info.id) + '|' + rel;
+		if (card.__resSig === sig && card.__resReady) return;
+		card.__resSig = sig;
+		card.__resReady = false;
+		var token = (card.__resToken || 0) + 1;
+		card.__resToken = token;
+		var effRel = (plan && plan.__file) || rel;
+		var fileInfo = resultFileInfo(effRel);
+		var kind = fileInfo.kind;
+		var source = fileInfo.source;
+		loadObsSeries(info.name, plan).then(function (obs) {
+			if (card.__resToken !== token) return;
+			card.__resReady = true;
+			function meanOf(list, pick) {
+				if (!list || !list.length) return null;
+				var sum = 0;
+				var n = 0;
+				for (var k = 0; k < list.length; ++k) {
+					var v = pick(list[k]);
+					if (v != null && isFinite(Number(v))) { sum += Number(v); n += 1; }
+				}
+				return n ? sum / n : null;
+			}
+			var col = plan ? columnSeries(plan, info.name) : null;
+			var resultVal = meanOf(col, function (v) { return v; });
+			var list = obs ? (kind === 'level' ? obs.level : obs.flow) : null;
+			var measured = meanOf(list, function (p) { return p && p[1]; });
+			var unit = kind === 'level' ? 'm' : 'm³/s';
+			rows.resK.textContent = kind === 'level' ? '结果水位 / 实测均值' : '结果流量 / 实测均值';
+			rows.resUnit.textContent = resultVal == null ? '' : unit;
+			rows.resVal.textContent = resultVal == null ? '—' :
+				(kind === 'level' ? fmtStage(resultVal) : fmtFlow(resultVal));
+			var bits = [];
+			bits.push('实测 ' + (measured == null ? '—' :
+				(kind === 'level' ? fmtStage(measured) : fmtFlow(measured)) + ' ' + unit));
+			if (resultVal != null && measured != null) {
+				var diff = Math.round((resultVal - measured) * 100) / 100;
+				bits.push('差 ' + (diff >= 0 ? '+' : '') + diff);
+			}
+			bits.push('[' + source + '] ' + (rel ? baseName(rel) : '自动最新'));
+			rows.resSub.textContent = bits.join(' · ');
+			rows.resSub.classList.remove('is-empty');
+		});
 	}
 
 	function cacheDb() {
@@ -953,24 +1274,48 @@
 			var labels = axisLabels(plan);
 			if (info.isCanal) paintCanalChart(card, info, plan, labels);
 			else paintGateChart(card, info, plan, labels);
+			if (!info.isCanal) paintResultRow(card, info, plan);
 			if (card.__chart) card.__chart.resize();
 			if (card === state.card && state.geom) placeCard(state.geom);
 		});
 	}
 
 	function paintGateChart(card, info, plan, labels) {
-		var q = columnSeries(plan, info.name);
-		if (!q) {
-			emptyChart(card, '结果里没有该闸门流量', '.nvc-chart-flow');
-			return;
-		}
-		drawChart(card, {
-			grid: { left: 46, right: 12, top: 16, bottom: 22 },
-			tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m³/s'; } },
-			xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
-			yAxis: yAxis('m³/s'),
-			series: [{ name: '流量', type: 'line', showSymbol: false, data: q, lineStyle: { width: 1.6 } }]
-		}, '.nvc-chart-flow');
+		var token = card.__chartToken;
+		var kind = resultFileInfo((plan && plan.__file) || selectedResultRel()).kind;
+		var unitEl = card.querySelector('[data-fold="flow"] .nvc-fold-unit');
+		if (unitEl) unitEl.textContent = 'm³/s';
+		var times = planAbsTimes(plan);
+		var q = plan ? columnSeries(plan, info.name) : null;
+		loadObsSeries(info.name, plan).then(function (obs) {
+			if (card.__chartToken !== token) return;
+			var series = [];
+			if (q && kind === 'flow' && times.length) {
+				var pts = [];
+				for (var i = 0; i < Math.min(times.length, q.length); ++i) {
+					if (isFinite(Number(q[i]))) pts.push([times[i], Number(q[i])]);
+				}
+				if (pts.length) {
+					series.push({ name: '结果流量', type: 'line', showSymbol: false, data: pts, lineStyle: { width: 1.7, color: '#5470c6' } });
+				}
+			}
+			if (obs && obs.flow && obs.flow.length) {
+				series.push({ name: '实测流量', type: 'line', showSymbol: false, data: obs.flow, lineStyle: { width: 1.4, color: '#f59e0b' } });
+			}
+			if (!series.length) {
+				emptyChart(card, kind === 'level' ? '所选文件是水位结果，见下方「水位」' : '结果与实测都没有该节点流量', '.nvc-chart-flow');
+				return;
+			}
+			drawChart(card, {
+				grid: { left: 46, right: 12, top: 16, bottom: 22 },
+				tooltip: { trigger: 'axis', valueFormatter: function (v) { return v == null ? '—' : v + ' m³/s'; } },
+				xAxis: { type: 'time', axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true } },
+				yAxis: yAxis('m³/s'),
+				series: series
+			}, '.nvc-chart-flow');
+			if (card.__chart) card.__chart.resize();
+			if (card === state.card && state.geom) placeCard(state.geom);
+		});
 	}
 
 	function readObsWindow() {
@@ -1011,15 +1356,18 @@
 		return isFinite(t) ? t : null;
 	}
 
-	function loadLevel(name) {
+	function loadLevel(name, range) {
 		return ensureObsWindow().then(function (win) {
-			if (!win.start) return { missing: '未设置调度开始时间' };
-			var key = 'level:' + caseName() + '|' + name + '|' + win.start + '|' + win.hours;
+			var startMs = range && isFinite(range.startMs) ? range.startMs : parseLocalMs(win.start);
+			var endMs = range && isFinite(range.endMs) ? range.endMs : (startMs != null ? startMs + Number(win.hours) * 3600000 : null);
+			if (startMs == null) return { missing: '未设置调度开始时间' };
+			var key = 'level:' + caseName() + '|' + name + '|' + fmtLocal(startMs) + '|' + fmtLocal(endMs);
 			return cacheGet(key).then(function (cached) {
 				if (cached && cached.series) return cached;
+				var hours = Math.max(1, Math.round((endMs - startMs) / 3600000));
 				var q = '/api/obs/preview?case=' + encodeURIComponent(caseName()) +
-					'&start=' + encodeURIComponent(win.start) +
-					'&hours=' + encodeURIComponent(String(win.hours)) +
+					'&start=' + encodeURIComponent(fmtLocal(startMs)) +
+					'&hours=' + encodeURIComponent(String(hours)) +
 					'&station=' + encodeURIComponent(name);
 				return fetch(q, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (body) {
 					if (!body || body.ok === false) return { missing: (body && body.error) || '实测水位获取失败', start: win.start, hours: win.hours };
@@ -1032,9 +1380,9 @@
 						labelCount[lab] = (labelCount[lab] || 0) + 1;
 					});
 					var pack = {
-						start: body.start,
-						end: body.end,
-						hours: body.hours,
+						start: body.start || fmtLocal(startMs),
+						end: body.end || fmtLocal(endMs),
+						hours: body.hours || hours,
 						series: kept.map(function (s) {
 							var lab = s.label || s.metric;
 							return {
@@ -1054,22 +1402,69 @@
 	function paintLevel(card, info) {
 		if (!card || !info || info.isCanal) return;
 		var win = readObsWindow();
-		var sig = String(info.id) + '|' + win.start + '|' + win.hours;
+		var sig = String(info.id) + '|' + win.start + '|' + win.hours + '|' + selectedResultRel();
 		if (card.__levelSig === sig && card.__levelReady) return;
 		card.__levelSig = sig;
 		card.__levelReady = false;
 		var token = (card.__levelToken || 0) + 1;
 		card.__levelToken = token;
-		loadLevel(info.name).then(function (pack) {
+		loadPlan().then(function (plan) {
+			var lvRange = planRange(plan);
+			return Promise.all([
+				loadObsSeries(info.name, plan),
+				loadLevel(info.name, lvRange),
+				Promise.resolve(plan)
+			]).then(function (arr) {
+			var obs = arr[0];
+			var pack = arr[1];
+			var plan = arr[2];
 			if (card.__levelToken !== token) return;
 			card.__levelReady = true;
+			var kind = resultFileInfo((plan && plan.__file) || selectedResultRel()).kind;
 			var xMin = pack && parseLocalMs(pack.start);
 			var xMax = pack && parseLocalMs(pack.end);
+			var series = [];
+			var unitEl = card.querySelector('[data-fold="level"] .nvc-fold-unit');
+			if (unitEl) unitEl.textContent = 'm';
+			if (plan && kind === 'level') {
+				var depth = columnSeries(plan, info.name);
+				var times = planAbsTimes(plan);
+				if (depth && times.length) {
+					var pts = [];
+					for (var i = 0; i < Math.min(times.length, depth.length); ++i) {
+						if (isFinite(Number(depth[i]))) pts.push([times[i], Number(depth[i])]);
+					}
+					if (pts.length) {
+						series.push({ name: '结果水深', type: 'line', showSymbol: false, data: pts, lineStyle: { width: 1.7, color: '#5470c6' } });
+						if (xMin == null) xMin = pts[0][0];
+						if (xMax == null) xMax = pts[pts.length - 1][0];
+					}
+				}
+			}
 			var list = (pack && pack.series) || [];
-			if (!list.length) {
+			if (obs && obs.level && obs.level.length) {
+				series.push({
+					name: '实测 闸前水深',
+					type: 'line',
+					showSymbol: false,
+					data: obs.level,
+					lineStyle: { width: 1.4, color: '#ee6666' }
+				});
+			} else {
+				list.forEach(function (s) {
+					series.push({
+						name: '实测 ' + (s.label || '水位'),
+						type: 'line',
+						showSymbol: false,
+						data: s.points,
+						lineStyle: { width: 1.4, color: s.metric === 'level_down' ? '#f59e0b' : '#ee6666', type: s.metric === 'level_down' ? 'dashed' : 'solid' }
+					});
+				});
+			}
+			if (!series.length) {
 				drawChart(card, {
 					title: {
-						text: (pack && pack.missing) || '该时段无实测水位',
+						text: (pack && pack.missing) || (kind === 'level' ? '该时段无水位数据' : '该时段无实测水位'),
 						left: 'center', top: 'middle',
 						textStyle: { fontSize: 12, fontWeight: 500, color: chartText() }
 					},
@@ -1089,18 +1484,11 @@
 					axisLabel: { fontSize: 9, color: chartText(), hideOverlap: true }
 				},
 				yAxis: yAxis('m'),
-				series: list.map(function (s) {
-					return {
-						name: s.label,
-						type: 'line',
-						showSymbol: false,
-						data: s.points,
-						lineStyle: { width: 1.5, type: s.metric === 'level_down' ? 'dashed' : 'solid' }
-					};
-				})
+				series: series
 			}, '.nvc-chart-level');
 			if (card.__levelChart) card.__levelChart.resize();
 			if (card === state.card && state.geom) placeCard(state.geom);
+			});
 		});
 	}
 
@@ -1412,6 +1800,8 @@
 			card.__chartSig = '';
 			card.__levelReady = false;
 			card.__levelSig = '';
+			card.__resReady = false;
+			card.__resSig = '';
 			paintSchedule(card, card.__info);
 			if (!card.__info.isCanal) paintLevel(card, card.__info);
 		}
@@ -1840,6 +2230,7 @@
 		document.addEventListener('keydown', function (ev) {
 			if (ev.key === 'Escape') closeHover();
 		});
+		ensureResultFileList(false);
 		refreshSnapshot(true);
 		setInterval(function () {
 			if (document.hidden) return;
@@ -1914,6 +2305,21 @@
 	window.NVNodeCard = {
 		open: function () { if (state.hoverId !== null) kick(); },
 		close: closeHover,
+		selectResult: setResultRel,
+		currentResult: selectedResultRel,
+		obsSeries: loadObsSeries,
+		_debug: function () {
+			return {
+				resultRel: selectedResultRel(),
+				mapSize: state.obsMap ? Object.keys(state.obsMap).length : -1,
+				obsKeys: Object.keys(state.obsSeries).map(function (k) {
+					var v = state.obsSeries[k];
+					return k + ' => ' + (v ? ('flow=' + (v.flow ? v.flow.length : 'null') + ',level=' + (v.level ? v.level.length : 'null')) : 'null');
+				}),
+				planKey: state.planKey
+			};
+		},
+		refresh: function () { refreshPinnedCharts(); updateCardContent(true); },
 		reload: function () { refreshSnapshot(true); },
 		setGateHydro: setGateHydro,
 		getState: function () {

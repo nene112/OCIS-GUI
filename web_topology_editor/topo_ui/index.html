@@ -311,6 +311,27 @@
     margin-top:8px;font-size:.85em;line-height:1.35;color:var(--text-muted);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   }
+  /* 节点标盘：结果文件选择 + 结果/实测行（graph-node-hovercard） */
+  .nv-node-card .nvc-src{display:flex;align-items:center;gap:6px;margin-top:7px}
+  .nv-node-card .nvc-src-k{flex:none;font-size:.76em;font-weight:600;color:var(--text-muted)}
+  .nv-node-card .nvc-src-i{flex:1 1 auto;min-width:0;height:22px;padding:0 7px;border-radius:7px;
+    border:1px solid var(--border);background:rgba(255,255,255,.55);color:var(--text);
+    font:500 .78em/1.2 "Source Sans 3","Microsoft YaHei",sans-serif;outline:none}
+  .nv-node-card .nvc-src-i:focus{border-color:#818cf8;box-shadow:0 0 0 2px rgba(129,140,248,.25)}
+  body.dark .nv-node-card .nvc-src-i{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:#e8e8ef}
+  .nv-node-card .nvc-src-auto{flex:none;height:22px;padding:0 8px;border-radius:7px;cursor:pointer;
+    border:1px solid rgba(91,77,184,.45);background:rgba(91,77,184,.10);color:#5b4db8;font:600 .74em/1 "Source Sans 3","Microsoft YaHei",sans-serif}
+  .nv-node-card .nvc-src-auto:hover{background:rgba(91,77,184,.18)}
+  body.dark .nv-node-card .nvc-src-auto{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.45);color:#c7d2fe}
+  .nv-node-card .nvc-res-row{margin-top:7px;padding-top:7px;border-top:1px dashed rgba(16,18,28,.12)}
+  body.dark .nv-node-card .nvc-res-row{border-top-color:rgba(255,255,255,.12)}
+  .nv-node-card .nvc-res-row .nvc-line{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+  .nv-node-card .nvc-res-row .nvc-k{font:600 .8em/1.3 "Source Sans 3","Microsoft YaHei",sans-serif;color:var(--text-muted)}
+  .nv-node-card .nvc-res-row .nvc-v{font-weight:650}
+  .nv-node-card .nvc-res-row .nvc-res-unit{font-style:normal;font-weight:500;font-size:.72em;color:var(--text-muted);margin-left:3px}
+  .nv-node-card .nvc-res-row .nvc-sub{margin-top:2px;font-size:.72em;line-height:1.35;color:var(--text-dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nv-node-card.is-canal .nvc-src,.nv-node-card.is-canal .nvc-res-row{display:none}
   .nv-node-card .nvc-chart{height:156px;margin-top:2px}
   body.dark .nv-node-card{
     background:linear-gradient(152deg,rgba(45,46,60,.95),rgba(23,24,32,.97));
@@ -792,7 +813,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261204-spatial71-obsq26-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261204-spatial71-obsq28-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2714,7 +2735,7 @@
   <script src="/topo_ui/graph-live-api.js"></script>
   <script src="/topo_ui/graph-spatial-layer.js?v=71"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
-  <script src="/topo_ui/graph-node-hovercard.js?v=13"></script>
+  <script src="/topo_ui/graph-node-hovercard.js?v=19"></script>
   <script>
   (function () {
     var KEY = 'ocisLegendOpen';
