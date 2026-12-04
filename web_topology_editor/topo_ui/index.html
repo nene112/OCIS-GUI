@@ -680,6 +680,59 @@
   body.dark .ocis-obsq-reconbar select{background:#1c1d26;border-color:rgba(255,255,255,.16);color:#e8e8ef}
   #ocisObsqReconHint{flex:1 1 140px;font-size:12px;color:var(--text-dim,#666)}
   #ocisObsqReconHint.is-bad{color:#b42318}
+  /* ---------- 实测质量检查：紧凑自适应窗口 ---------- */
+  /* 窗口不超出视口，内容在内部滚动；宽度随屏幕放宽，给表格/曲线双栏留空间。 */
+  .ocis-obsq-window{max-height:calc(100vh - 96px);display:flex;flex-direction:column}
+  .ocis-obsq-window .ui-dialog-content{flex:1 1 auto;min-height:0;overflow:hidden;padding:0}
+  .ocis-obsq-window .ui-dialog-titlebar{padding:6px 12px;min-height:0}
+  .ocis-obsq-dlg{padding:10px 12px;gap:6px;max-height:100%;min-height:0;overflow:hidden}
+  .ocis-obsq-head{padding:0;gap:8px}
+  .ocis-obsq-head input[type=date]{height:30px;font-size:12.5px}
+  .ocis-obsq-head button{height:30px;padding:0 14px;font-size:12.5px;border-radius:8px !important}
+  #ocisObsqApply{margin-left:auto}
+  .ocis-obsq-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:0 0 auto}
+  .ocis-obsq-meta .ocis-obsq-summary,.ocis-obsq-meta .ocis-obsq-legend{display:flex;flex-wrap:wrap;gap:6px;padding:0}
+  .ocis-obsq-meta .ocis-obsq-chip{padding:1px 7px;font-size:12px;line-height:18px}
+  .ocis-obsq-body{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1 1 auto}
+  .ocis-obsq-body .ocis-constraint-scroll{max-height:none;min-height:0;flex:1 1 auto}
+  /* 未选重建结果时隐藏 NSE/R²/KGE 三列（全为“—”的空白） */
+  .ocis-obsq-dlg:not(.has-recon) .ocis-obsq-metric{display:none}
+  /* 宽屏打开过程线：表格 + 曲线左右两栏，用掉原来纵向的空白 */
+  @media (min-width: 900px){
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:8px;align-items:stretch}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-constraint-scroll{max-height:none;overflow:auto}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-chartwrap{display:flex;flex-direction:column;margin:0;min-height:0}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-chart{flex:1 1 auto;height:auto;min-height:220px}
+  }
+  @media (max-width: 899px){
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-constraint-scroll{max-height:26vh;flex:0 0 auto}
+  }
+  .ocis-obsq-reconbar{padding:0;gap:6px;flex:0 0 auto}
+  .ocis-obsq-reconbar select{height:28px;font-size:12.5px;min-width:220px;max-width:46%}
+  .ocis-obsq-reconbar .ocis-obsq-stylebtn{height:28px;padding:0 10px;font-size:12.5px}
+  .ocis-obsq-reconlabel,#ocisObsqReconHint{font-size:12.5px}
+  .ocis-obsq-dlg .ocis-constraint-foot{padding:0;gap:6px;flex:0 0 auto}
+  .ocis-obsq-foot .ocis-obsq-foot-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+  .ocis-obsq-foot .ocis-obsq-foot-group.is-actions{margin-left:auto}
+  .ocis-obsq-foot button,.ocis-obsq-foot .ocis-obsq-stylebtn{height:28px;padding:0 11px;font-size:12.5px;border-radius:8px !important}
+  .ocis-obsq-foot label{font-size:12px;gap:4px;min-height:28px}
+  .ocis-obsq-foot #ocisObsqHint{flex:1 1 100%;font-size:12px;line-height:1.4}
+  #ocisObsqNonlinearCancel:disabled{display:none}
+  /* 键盘可达：桌面端可见焦点环（HIG accessibility: keyboard-only use） */
+  .ocis-obsq-dlg button:focus-visible,.ocis-obsq-dlg input:focus-visible,.ocis-obsq-dlg select:focus-visible,.ocis-obsq-dlg summary:focus-visible{
+    outline:2px solid #818cf8;outline-offset:2px;border-radius:6px
+  }
+  .ocis-obsq-dlg .ocis-constraint-scroll:focus-visible{outline:2px solid #818cf8;outline-offset:-2px}
+
+  .ocis-obsq-dlg details{padding:0 !important}
+  .ocis-obsq-dlg details summary{font-size:12px;color:var(--text-dim);cursor:pointer;padding:2px 0}
+  .ocis-obsq-chartwrap{margin:0}
+  .ocis-obsq-chartbar{padding:0 0 2px;gap:6px}
+  .ocis-obsq-chartbar button{font-size:12.5px;padding:2px 7px;min-height:22px}
+  .ocis-obsq-table th,.ocis-obsq-table td{padding:5px 8px;font-size:12.5px}
+  .ocis-obsq-table td.ocis-obsq-metric{font-size:11.5px}
+  .ocis-obsq-table th.ocis-obsq-metric,.ocis-obsq-table td.ocis-obsq-metric{width:52px}
+
   .ocis-sched-dlg{font:13px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif}
   .ocis-sched-hint{margin:0 0 8px;font:12px/1.4 "Source Sans 3","Microsoft YaHei",sans-serif;color:#8b949e}
   .ocis-sched-scroll{max-height:46vh;overflow:auto}
@@ -739,7 +792,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261204-spatial71-obsq23-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261204-spatial71-obsq25-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2774,7 +2827,7 @@
   <script src="/topo_ui/graph-network-status.js?v=7"></script>
   <script src="/topo_ui/graph-min-supply-manager.js?v=2"></script>
   <script src="/topo_ui/graph-window-stack.js?v=1"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=22"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=24"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=7"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 

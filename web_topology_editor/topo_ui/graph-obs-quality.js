@@ -467,6 +467,9 @@
 		var has = !!(sel && sel.value);
 		btn.disabled = !has;
 		btn.textContent = (state.recon.active && has) ? '取消分析' : '重建效果分析';
+		// 未选重建结果时隐藏 NSE/R²/KGE 三列（全是没有意义的“—”），把宽度还给主表
+		var dlg = document.getElementById('ocisObsQualityDlg');
+		if (dlg) dlg.classList.toggle('has-recon', has);
 	}
 
 	/** 拉 result_opt 里的重建结果（action_reconstruct_* / block_reconstruct_* / action_td_reconstruct-*）。
@@ -988,18 +991,21 @@
 		dlg.id = 'ocisObsQualityDlg';
 		dlg.className = 'ocis-constraint-dlg ocis-obsq-dlg';
 		dlg.innerHTML = '' +
-			'<div class="ocis-constraint-head">' +
+			'<div class="ocis-constraint-head ocis-obsq-head">' +
 			'<input type="date" id="ocisObsqStart" title="开始日期">' +
 			'<span>~</span>' +
 			'<input type="date" id="ocisObsqEnd" title="结束日期">' +
 			'<button type="button" id="ocisObsqApply">分析</button>' +
 			'</div>' +
+			'<div class="ocis-obsq-meta">' +
 			'<div class="ocis-obsq-summary" id="ocisObsqSummary">' +
 			'<span class="ocis-obsq-chip">节点 <b>—</b></span>' +
 			'<span class="ocis-obsq-chip">有实测 <b>—</b></span>' +
 			'<span class="ocis-obsq-chip">窗口 <b>—</b></span>' +
 			'</div>' +
 			'<div class="ocis-obsq-legend" id="ocisObsqLegend"></div>' +
+			'</div>' +
+			'<div class="ocis-obsq-body" id="ocisObsqBodyWrap">' +
 			'<div class="ocis-constraint-scroll">' +
 			'<table class="ocis-constraint-table ocis-obsq-table">' +
 			'<thead><tr><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
@@ -1017,13 +1023,14 @@
 			'<button type="button" id="ocisObsqChartClose" title="关闭过程线">✕</button></div>' +
 			'<div class="ocis-obsq-chart" id="ocisObsqChart"></div>' +
 			'</div>' +
+			'</div>' +
 			'<div class="ocis-obsq-reconbar" id="ocisObsqReconBar">' +
 			'<span class="ocis-obsq-reconlabel">重建结果</span>' +
 			'<select id="ocisObsqReconSelect" title="result_opt 里的边界重建结果（新的在前）：结果预览与重建效果分析都用它"><option value="">（未加载）</option></select>' +
 			'<button type="button" id="ocisObsqReconBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建结果的流量过程叠加到当前节点的实测过程线上">重建效果分析</button>' +
 			'<span id="ocisObsqReconHint"></span>' +
 			'</div>' +
-			'<details style="padding:6px 10px"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
+			'<details style="padding:0"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
 			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
 			'<label style="margin-left:10px">试算时长(h，0=全时段) <input id="ocisNonlinear_hours" type="number" min="0" step="1" value="0" style="width:65px"></label>' +
 			'<div style="display:flex;flex-wrap:wrap;gap:8px;padding:6px 0">' +
@@ -1032,15 +1039,19 @@
 				return '<label>' + p[1] + ' <input id="ocisNonlinear_' + p[0] + '" type="number" min="0" step="any" value="' + p[2] + '" style="width:65px"></label>';
 			}).join('') + '</div><small>以所选 SLP 结果为初值。勾选每段侧向边界后，用下游闸前水深修正本段净分水/补水，主闸指令保留 SLP；否则修正同闸流量上限。先预热，再对比基线、PID 重建和独立回放。SLP 的 dN 汇总不重复下发。</small></details>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
+			'<div class="ocis-obsq-foot-group">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
+			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
 			'<button type="button" id="ocisObsqStyleBtn" class="ocis-obsq-stylebtn" title="着色设置：颜色与大小">设置</button>' +
+			'<button type="button" id="ocisObsqNetMgrBtn" class="ocis-obsq-stylebtn" title="最小供水网络管理：选择当前网络">网络管理</button>' +
+			'<button type="button" id="ocisObsqPreviewBtn" class="ocis-obsq-stylebtn" title="预览边界重建的完整流量方案">结果预览</button>' +
+			'</div>' +
+			'<div class="ocis-obsq-foot-group is-actions">' +
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
 			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
 			'<button type="button" id="ocisObsqNonlinearBtn" class="ocis-obsq-stylebtn" title="利用所选 SLP 结果，调用水动力模型与 PID 工具进行非线性边界重建">非线性重建</button>' +
-			'<button type="button" id="ocisObsqNonlinearCancel" class="ocis-obsq-stylebtn" disabled>取消重建</button>' +
-			'<button type="button" id="ocisObsqNetMgrBtn" class="ocis-obsq-stylebtn" title="最小供水网络管理：选择当前网络">网络管理</button>' +
-			'<button type="button" id="ocisObsqPreviewBtn" class="ocis-obsq-stylebtn" title="预览边界重建的完整流量方案">结果预览</button>' +
-			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
+			'<button type="button" id="ocisObsqNonlinearCancel" class="ocis-obsq-stylebtn" disabled style="display:none">取消重建</button>' +
+			'</div>' +
 			'<span id="ocisObsqHint"></span>' +
 			'</div>';
 		document.body.appendChild(dlg);
@@ -1116,15 +1127,22 @@
 		if (typeof jQuery === 'undefined') return;
 		jQuery(dlg).dialog({
 			title: '实测质量检查',
-			width: Math.min(980, Math.max(420, window.innerWidth - 40)),
+			width: Math.min(1180, Math.max(420, window.innerWidth - 32)),
 			modal: false,
 			autoOpen: false,
 			position: { my: 'right top', at: 'right-16 top+64', of: window, collision: 'fit' },
 			resize: function () { resizeChart(); },
-			open: function () { setTimeout(applyObsqDialogInk, 0); },
-			buttons: { '关闭': function () { jQuery(this).dialog('close'); } }
+			open: function () {
+				setTimeout(applyObsqDialogInk, 0);
+				setTimeout(fitObsqWindow, 0);
+				setTimeout(resizeChart, 80);
+			}
 		});
+		// 自适应窗口：限制最大高度、内容内部滚动；并给宽屏双栏留出更多宽度
+		var dialogWin = jQuery(dlg).dialog('widget');
+		if (dialogWin && dialogWin[0]) dialogWin[0].classList.add('ocis-obsq-window');
 		setTimeout(applyObsqDialogInk, 0);
+		setTimeout(resizeChart, 60);
 	}
 
 	/** 「设置」小窗：环大小 + 四级颜色，改完立即生效并记住。 */
@@ -1476,6 +1494,7 @@
 		if (overlay) series.push(overlay);
 		state.chart.setOption(chartOption(series, !!o.data.levelAbsolute), true);
 		if (obsqEdit.on) obsqApplyEdit();
+		requestAnimationFrame(function () { resizeChart(); });
 		var title = document.getElementById('ocisObsqChartTitle');
 		if (title) {
 			title.textContent = o.baseTitle +
@@ -1769,10 +1788,25 @@
 		var dlg = document.getElementById('ocisObsQualityDlg');
 		if (wrap) wrap.hidden = true;
 		if (dlg) dlg.classList.remove('ocis-obsq-dlg--chart');
+		setTimeout(resizeChart, 0);
 	}
 
 	function resizeChart() {
 		if (state.chart) state.chart.resize();
+	}
+
+	/** 视口变化时把实测质量检查窗口夹在屏内（HIG layout: adaptability）。 */
+	function fitObsqWindow() {
+		var dlg = document.getElementById('ocisObsQualityDlg');
+		if (!dlg) return;
+		var win = dlg.closest('.ui-dialog');
+		if (!win || win.style.display === 'none') return;
+		var width = Math.min(1180, Math.max(420, window.innerWidth - 32));
+		var left = window.innerWidth > width + 40 ? (window.innerWidth - width - 16) : 8;
+		win.style.width = width + 'px';
+		win.style.left = Math.max(8, left) + 'px';
+		dlg.style.width = 'auto';
+		requestAnimationFrame(function () { resizeChart(); });
 	}
 
 	function render(data) {
@@ -1916,6 +1950,7 @@
 				if (!raf) raf = requestAnimationFrame(paint);
 				window.addEventListener('resize', resizeOverlay);
 				window.addEventListener('resize', resizeChart);
+	window.addEventListener('resize', fitObsqWindow);
 			} else if (Date.now() - started > 30000) {
 				clearInterval(timer);
 			}
