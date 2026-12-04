@@ -421,11 +421,6 @@
 			'<button type="button" class="nvc-x" title="关闭" hidden>×</button>' +
 			'</div>' +
 			'<div class="nvc-sep"></div>' +
-			'<div class="nvc-src">' +
-			'<span class="nvc-src-k">结果</span>' +
-			'<input class="nvc-src-i" type="text" list="nvc-src-list" placeholder="自动（最新结果）" spellcheck="false" autocomplete="off" title="选择节点标盘显示的结果文件：可输入关键字模糊筛选（优化调度 action_* / 边界重建 action_reconstruct_*、depth_* 等）">' +
-			'<button type="button" class="nvc-src-auto" title="自动：使用 result_opt 里最新的结果文件">自动</button>' +
-			'</div>' +
 			'<div class="nvc-ends" hidden></div>' +
 			'<div class="nvc-metrics">' +
 			'<div class="nvc-row" data-k="flow" style="--d:40ms">' +
@@ -472,7 +467,6 @@
 			irrSub: el.querySelector('[data-k="irr"] .nvc-sub'),
 			foot: el.querySelector('.nvc-foot-text'),
 			liveDot: el.querySelector('.nvc-live'),
-			srcInput: el.querySelector('.nvc-src-i'),
 			resK: el.querySelector('[data-k="res"] .nvc-k'),
 			resVal: el.querySelector('[data-k="res"] .nvc-res-val, [data-k="res"] .nvc-res-v'),
 			resUnit: el.querySelector('[data-k="res"] .nvc-res-unit'),
@@ -483,7 +477,6 @@
 		};
 		bindCardDrag(el);
 		bindCardResize(el);
-		bindResultPicker(el);
 		bindFolds(el);
 		bindChartLegend(el);
 		return el;
@@ -537,16 +530,8 @@
 
 		var rows = state.cardRows;
 		var kindText = KIND_TEXT[info.tag] || info.kind || '节点';
-		if (rows.srcInput) {
-			var curRel = selectedResultRel();
-			if (document.activeElement !== rows.srcInput && rows.srcInput.value !== curRel) {
-				rows.srcInput.value = curRel;
-			}
-			rows.srcInput.title = curRel
-				? '当前结果文件：' + curRel + '（输入可模糊筛选）'
-				: '自动使用 result_opt 里最新的结果文件；输入关键字可切换';
-			ensureResultFileList(false);
-		}
+		ensureResultFileList(false);
+		syncResultBar();
 
 		state.card.classList.toggle('is-canal', !!info.isCanal);
 		state.card.classList.add('has-chart');
@@ -720,6 +705,7 @@
 		state.plan = null;
 		state.planKey = '';
 		state.planWait = null;
+		syncResultBar();
 		refreshPinnedCharts();
 		updateCardContent(true);
 	}
@@ -794,27 +780,45 @@
 		return state.resultListWait;
 	}
 
-	function bindResultPicker(card) {
+	/** 左下角全局「节点标盘方案」选择条：一处选择，所有节点卡片统一更新。 */
+	var resultBar = null;
+	function ensureResultBar() {
 		ensureSrcList();
-		var input = card.querySelector('.nvc-src-i');
-		if (!input || input.__nvcBound) return;
-		input.__nvcBound = true;
+		if (resultBar && document.body.contains(resultBar)) return resultBar;
+		resultBar = document.createElement('div');
+		resultBar.id = 'ocisNodeResultBar';
+		resultBar.innerHTML = '' +
+			'<span class="onr-k">节点标盘方案</span>' +
+			'<input class="onr-i" type="text" list="nvc-src-list" placeholder="自动（最新结果）" spellcheck="false" autocomplete="off"' +
+			' title="选择节点标盘统一显示的结果文件：可输入关键字模糊筛选（优化调度 action_* / 边界重建 action_reconstruct_*、depth_* 等）">' +
+			'<button type="button" class="onr-auto" title="自动：使用 result_opt 里最新的结果文件">自动</button>';
+		document.body.appendChild(resultBar);
+		var input = resultBar.querySelector('.onr-i');
+		var autoBtn = resultBar.querySelector('.onr-auto');
 		input.addEventListener('focus', function () { ensureResultFileList(true); });
 		input.addEventListener('keydown', function (ev) {
 			if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
 		});
-		input.addEventListener('change', function () {
-			setResultRel(input.value);
+		input.addEventListener('change', function () { setResultRel(input.value); });
+		autoBtn.addEventListener('click', function (ev) {
+			ev.stopPropagation();
+			input.value = '';
+			setResultRel('');
 		});
-		var autoBtn = card.querySelector('.nvc-src-auto');
-		if (autoBtn && !autoBtn.__nvcBound) {
-			autoBtn.__nvcBound = true;
-			autoBtn.addEventListener('click', function (ev) {
-				ev.stopPropagation();
-				input.value = '';
-				setResultRel('');
-			});
-		}
+		syncResultBar();
+		return resultBar;
+	}
+
+	function syncResultBar() {
+		if (!resultBar) return;
+		var input = resultBar.querySelector('.onr-i');
+		if (!input) return;
+		var cur = selectedResultRel();
+		if (document.activeElement !== input && input.value !== cur) input.value = cur;
+		var info = resultFileInfo(cur || '');
+		input.title = cur
+			? '当前方案：' + cur + '（' + info.source + '，输入可模糊筛选）'
+			: '自动：使用 result_opt 里最新结果；输入关键字可切换（优化调度 / 边界重建）';
 	}
 
 	/* ---------- 实测数据（节点 → 观测站 → 流量/水位过程） ---------- */
@@ -2198,6 +2202,7 @@
 		if (!canvas) return false;
 		ensureClip();
 		ensureCard();
+		ensureResultBar();
 		if (!ensureOverlay()) return false;
 		resizeOverlay();
 		kick();
