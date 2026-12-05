@@ -1172,17 +1172,55 @@
 			setStatus('请先打开工程', true);
 			return;
 		}
-		var url = '/gouqu1.html?username=guest' +
-			'&simcase=' + encodeURIComponent(caseN) +
+		var qs = '&simcase=' + encodeURIComponent(caseN) +
 			'&simplan=' + encodeURIComponent(rel) +
 			'&autoplay=1';
-		var w = window.open(url, '_blank');
-		if (!w) {
-			setStatus('浏览器拦截了新窗口：请允许弹窗后重试', true);
-			return;
+		showSimViewChooser(qs, rel, caseN);
+	}
+
+	/** 仿真入口：先选「3D 界面」或「图表看板（独立页面）」。 */
+	function showSimViewChooser(qs, rel, caseN) {
+		var old = document.getElementById('ocisObsqSimChooser');
+		if (old) { old.remove(); return; }
+		var pop = document.createElement('div');
+		pop.id = 'ocisObsqSimChooser';
+		pop.style.cssText = 'position:fixed;z-index:13060;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,92vw);' +
+			'padding:14px 16px;border-radius:14px;background:rgba(255,255,255,.985);border:1px solid rgba(16,18,28,.14);' +
+			'color:#1c1d27;box-shadow:0 24px 60px -24px rgba(0,0,0,.65);font:12.5px/1.5 "Source Sans 3","Microsoft YaHei",sans-serif;';
+		if (document.body.classList.contains('dark')) {
+			pop.style.background = 'rgba(26,27,37,.985)';
+			pop.style.color = '#e8e8ef';
+			pop.style.borderColor = 'rgba(255,255,255,.16)';
 		}
-		try { w.focus(); } catch (e) { /* ignore */ }
-		setStatus('已打开 3D 仿真：载入 ' + rel + '，套用重建边界后自动开算', false);
+		pop.innerHTML = '<div style="font-weight:650;font-size:13.5px;margin-bottom:4px">选择仿真视图</div>' +
+			'<div style="color:#8b8b98;margin-bottom:12px;line-height:1.6">重建边界：' +
+			String(rel || '').replace(/^.*[\\/]/, '') + '<br>案例：' + caseN + ' · 套用后自动开算</div>' +
+			'<div style="display:flex;gap:10px">' +
+			'<button type="button" data-simview="3d" style="flex:1;padding:14px 10px;border-radius:12px;cursor:pointer;' +
+			'border:1px solid rgba(91,77,184,.5);background:rgba(91,77,184,.12);color:inherit;font:600 13px/1.3 inherit">' +
+			'🧊 3D 界面<br><span style="font-weight:400;font-size:11px;color:#8b8b98">三维渠网 + 闸门/渠段监测</span></button>' +
+			'<button type="button" data-simview="chart" style="flex:1;padding:14px 10px;border-radius:12px;cursor:pointer;' +
+			'border:1px solid rgba(34,197,94,.45);background:rgba(34,197,94,.1);color:inherit;font:600 13px/1.3 inherit">' +
+			'📈 图表看板<br><span style="font-weight:400;font-size:11px;color:#8b8b98">独立页面 · 实时更新</span></button>' +
+			'</div>' +
+			'<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+			'<button type="button" data-simview="cancel" style="border:0;background:transparent;color:#8b8b98;cursor:pointer;font:12px inherit">取消</button></div>';
+		document.body.appendChild(pop);
+		function openUrl(u, label) {
+			var w = window.open(u, '_blank');
+			pop.remove();
+			if (!w) { setStatus('浏览器拦截了新窗口：请允许弹窗后重试', true); return; }
+			try { w.focus(); } catch (e) { /* ignore */ }
+			setStatus('已打开' + label + '：载入 ' + String(rel || '').replace(/^.*[\\/]/, '') + '，套用重建边界后自动开算', false);
+		}
+		pop.addEventListener('click', function (ev) {
+			var b = ev.target && ev.target.closest ? ev.target.closest('button[data-simview]') : null;
+			if (!b) return;
+			var v = b.getAttribute('data-simview');
+			if (v === 'cancel') { pop.remove(); return; }
+			if (v === '3d') openUrl('/gouqu1.html?username=guest' + qs, ' 3D 仿真');
+			else openUrl('/simchart.html?username=guest' + qs + '&chart=1', ' 图表看板');
+		});
 	}
 
 	function openStylePop() {
