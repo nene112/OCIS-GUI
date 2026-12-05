@@ -952,6 +952,24 @@
   .ocis-obsq-window{max-height:calc(100vh - 158px) !important}
   .ocis-obsq-search-icon{flex:0 0 auto;display:block;color:var(--obsq-ink-2)}
 
+
+  /* 过程线模式：表格与曲线并排时保证高度，短屏可滚动，禁止曲线压到下方卡片 */
+  .ocis-obsq-chartwrap{overflow:hidden}
+  @media (min-width:900px){
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart{overflow-y:auto !important}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-body{min-height:300px;overflow:hidden}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-constraint-scroll{min-height:0;max-height:none}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-chartwrap{min-height:0;overflow:hidden}
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-chart{min-height:0;height:100%}
+  }
+  @media (max-width:899px){
+    .ocis-obsq-dlg.ocis-obsq-dlg--chart .ocis-obsq-body{min-height:0}
+  }
+
+
+  /* 过程线模式：窗口留更多空间（内容仍可滚动） */
+  .ocis-obsq-window--chart{max-height:calc(100vh - 92px) !important}
+
   </style>
 </head>
 <body>
@@ -970,7 +988,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261206-spatial71-obsq45-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261206-spatial71-obsq47-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -3008,7 +3026,7 @@
 <script src="/topo_ui/graph-task-manager.js?v=1"></script>
   <script src="/topo_ui/graph-topology-edit.js?v=5"></script>
   <script src="/topo_ui/graph-window-stack.js?v=1"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=38"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=40"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=7"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 

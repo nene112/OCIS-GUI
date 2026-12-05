@@ -1619,6 +1619,8 @@
 		if (!wrap || !box) return;
 		wrap.hidden = false;
 		if (dlg) dlg.classList.add('ocis-obsq-dlg--chart');
+		var chartWin = dlg && dlg.closest ? dlg.closest('.ui-dialog') : null;
+		if (chartWin) chartWin.classList.add('ocis-obsq-window--chart');
 		if (title) title.textContent = item.node + ' ← ' + item.station + '（' +
 			(item.coveragePct == null ? '—' : item.coveragePct + '%') + '，读取中…）';
 		if (typeof echarts === 'undefined') {
@@ -1993,6 +1995,8 @@
 		var dlg = document.getElementById('ocisObsQualityDlg');
 		if (wrap) wrap.hidden = true;
 		if (dlg) dlg.classList.remove('ocis-obsq-dlg--chart');
+		var chartWin2 = dlg && dlg.closest ? dlg.closest('.ui-dialog') : null;
+		if (chartWin2) chartWin2.classList.remove('ocis-obsq-window--chart');
 		setTimeout(resizeChart, 0);
 	}
 
