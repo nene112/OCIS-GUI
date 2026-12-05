@@ -970,6 +970,32 @@
   /* 过程线模式：窗口留更多空间（内容仍可滚动） */
   .ocis-obsq-window--chart{max-height:calc(100vh - 92px) !important}
 
+
+  /* 列表区最小高度（与过程线模式一致）+ 参数卡片可折叠 */
+  .ocis-obsq-dlg{overflow-y:auto !important}
+  .ocis-obsq-body{min-height:300px}
+  .ocis-obsq-params{display:block !important;padding:0 !important;overflow:hidden}
+  .ocis-obsq-params > summary{
+    list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;
+    padding:11px 12px;user-select:none;border-radius:14px;
+  }
+  .ocis-obsq-params > summary::-webkit-details-marker{display:none}
+  .ocis-obsq-params > summary:hover{background:var(--obsq-accent-weak)}
+  .ocis-obsq-params-chevron{margin-left:auto;color:var(--obsq-ink-2);font-size:12px;line-height:1;transition:transform .18s}
+  .ocis-obsq-params[open] .ocis-obsq-params-chevron{transform:rotate(180deg)}
+  .ocis-obsq-params-body{display:flex;flex-direction:column;gap:9px;padding:0 12px 12px}
+  @media (max-height:760px){
+    .ocis-obsq-body{min-height:240px}
+  }
+
+
+  /* 参数卡片展开时不参与 flex 压缩；窗口内容超高时整体滚动 */
+  #ocisObsQualityDlg > .ocis-obsq-params{flex:0 0 auto}
+  #ocisObsQualityDlg > .ocis-obsq-reconbar,
+  #ocisObsQualityDlg > .ocis-obsq-foot,
+  #ocisObsQualityDlg > details{flex:0 0 auto}
+  #ocisObsQualityDlg > .ocis-obsq-body{flex:1 1 auto;min-height:300px}
+
   </style>
 </head>
 <body>
@@ -988,7 +1014,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261206-spatial71-obsq47-ai6</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261206-spatial71-obsq49-ai6</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -3026,7 +3052,7 @@
 <script src="/topo_ui/graph-task-manager.js?v=1"></script>
   <script src="/topo_ui/graph-topology-edit.js?v=5"></script>
   <script src="/topo_ui/graph-window-stack.js?v=1"></script>
-  <script src="/topo_ui/graph-obs-quality.js?v=40"></script>
+  <script src="/topo_ui/graph-obs-quality.js?v=42"></script>
   <script src="/topo_ui/graph-ai-lab.js?v=7"></script>
   <script src="/topo_ui/graph-side-order.js?v=1"></script>
 

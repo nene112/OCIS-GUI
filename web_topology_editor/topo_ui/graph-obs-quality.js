@@ -1081,8 +1081,9 @@
 			'<span id="ocisObsqReconHint"></span>' +
 			'<span id="ocisObsqReconMeta" class="ocis-obsq-reconmeta" title="该重建结果实际使用的权重/网络/匹配度"></span>' +
 			'</div>' +
-			'<div class="ocis-obsq-params" id="ocisObsqParams">' +
-			'<div class="ocis-obsq-params-head"><span>边界重建参数</span><small>时间步 · 流量/实测软约束权重 · 迭代与分块</small></div>' +
+			'<details class="ocis-obsq-params" id="ocisObsqParams" open>' +
+			'<summary class="ocis-obsq-params-head"><span>边界重建参数</span><small>时间步 · 流量/实测软约束权重 · 迭代与分块</small><span class="ocis-obsq-params-chevron" aria-hidden="true">⌄</span></summary>' +
+			'<div class="ocis-obsq-params-body">' +
 			'<div class="ocis-obsq-params-grid">' +
 			'<label class="ocis-obsq-field" title="重建求解时间步；越小越细但越慢"><span>时间步</span><select id="ocisObsqStepSec" title="原生 SLP 目前支持 ≥1h 的步长；小于 1h（30/15 分钟）会触发求解器崩溃，故不提供"><option value="3600">1 小时</option><option value="7200">2 小时</option><option value="10800">3 小时</option><option value="21600">6 小时</option></select></label>' +
 			'<label class="ocis-obsq-field" title="流量与实测的软约束权重：0=优先贴合流量/取水口，1=优先贴合实测节制闸过流"><span>跟踪权重</span><span class="ocis-obsq-fieldrow"><input id="ocisObsqObsWeight" type="range" min="0" max="1" step="0.05" value="0.50"><output id="ocisObsqObsWeightVal">0.50</output></span></label>' +
@@ -1092,7 +1093,7 @@
 			'<label class="ocis-obsq-field" title="每个求解块的小时数（上限 168h）"><span>分块</span><input id="ocisObsqBlockHours" type="number" min="1" max="168" step="1" value="168"></label>' +
 			'</div>' +
 			'<small class="ocis-obsq-fieldnote">跟踪权重用于迭代选优：fit =（1−w）×流量拟合 + w×实测拟合；w=0 只看流量，w=1 只看实测。原生 SLP 目前仅支持 ≥1 小时的步长（更小步长会崩溃）。</small>' +
-			'</div>' +
+			'</div></details>' +
 			'<details style="padding:0"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
 			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
 			'<label style="margin-left:10px">试算时长(h，0=全时段) <input id="ocisNonlinear_hours" type="number" min="0" step="1" value="0" style="width:65px"></label>' +
@@ -1150,6 +1151,17 @@
 				if (s) { ev.preventDefault(); s.focus(); s.select(); }
 			}
 		});
+		var paramsEl = dlg.querySelector('#ocisObsqParams');
+		if (paramsEl) {
+			try {
+				var savedOpen = localStorage.getItem('ocisObsqParamsOpen');
+				if (savedOpen === '0') paramsEl.open = false;
+			} catch (ePO) { /* ignore */ }
+			paramsEl.addEventListener('toggle', function () {
+				try { localStorage.setItem('ocisObsqParamsOpen', paramsEl.open ? '1' : '0'); } catch (ePS) { /* ignore */ }
+				setTimeout(function () { if (state.chart) state.chart.resize(); }, 220);
+			});
+		}
 		loadRebuildParams();
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
 			state.paint = !!ev.target.checked;
