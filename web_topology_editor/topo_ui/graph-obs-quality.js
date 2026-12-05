@@ -529,6 +529,7 @@
 				}
 				sel.selectedIndex = idx >= 0 ? idx : 0;
 				state.recon.rel = sel.value;
+				showReconMetaFor(state.recon.rel);
 				updateReconBtn();
 				// 选中重建结果后自动把全表指标算出来
 				if (state.recon.rel && state.items.length) computeMetricsForRel(state.recon.rel);
@@ -541,10 +542,33 @@
 			});
 	}
 
+	/** 显示所选重建结果“实际使用的权重/网络/指标”（来自 manifest，服务端跟踪记录）。 */
+	function showReconMetaFor(rel) {
+		var el = document.getElementById('ocisObsqReconMeta');
+		if (!el) return;
+		var file = (state.recon.files || []).filter(function (f) { return f.rel === rel; })[0];
+		if (!file) { el.textContent = ''; el.title = ''; return; }
+		var p = file.params || {};
+		var parts = [];
+		if (p.slackWeight != null) parts.push('松弛 ' + p.slackWeight);
+		if (p.iterations != null) parts.push('迭代 ' + p.iterations);
+		if (p.minFit != null) parts.push('最小匹配 ' + p.minFit);
+		if (p.blockHours) parts.push('分块 ' + p.blockHours + 'h');
+		if (file.blocks) parts.push('块数 ' + file.blocks);
+		if (file.networkName) parts.push('网络 ' + file.networkName);
+		if (file.metrics && file.metrics.fit != null) parts.push('匹配度 ' + (Number(file.metrics.fit) * 100).toFixed(0) + '%');
+		if (file.metrics && file.metrics.fitObs != null) parts.push('观测拟合 ' + Number(file.metrics.fitObs).toFixed(2));
+		if (file.obsMatched != null) parts.push('实测表 ' + file.obsMatched + (file.obsUsed != null ? ' · 重建用 ' + file.obsUsed : ''));
+		if (file.savedAt) parts.push('保存 ' + String(file.savedAt).replace('T', ' ').slice(0, 19));
+		el.textContent = parts.length ? ('权重记录：' + parts.join(' · ')) : '权重记录：旧结果无参数元数据';
+		el.title = JSON.stringify({ params: file.params, network: file.networkName, metrics: file.metrics }, null, 2);
+	}
+
 	function onReconSelectChange() {
 		var sel = document.getElementById('ocisObsqReconSelect');
 		if (!sel) return;
 		state.recon.rel = sel.value || '';
+		showReconMetaFor(state.recon.rel);
 		state.recon.plan = null;
 		state.recon.planRel = '';
 		state.recon.column = '';
@@ -1046,6 +1070,7 @@
 			'<select id="ocisObsqReconSelect" title="result_opt 里的边界重建结果（新的在前）：结果预览与重建效果分析都用它"><option value="">（未加载）</option></select>' +
 			'<button type="button" id="ocisObsqReconBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建结果的流量过程叠加到当前节点的实测过程线上">重建效果分析</button>' +
 			'<span id="ocisObsqReconHint"></span>' +
+			'<span id="ocisObsqReconMeta" class="ocis-obsq-reconmeta" title="该重建结果实际使用的权重/网络/匹配度"></span>' +
 			'</div>' +
 			'<details style="padding:0"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
 			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
