@@ -1015,7 +1015,7 @@
 			'<div class="ocis-obsq-body" id="ocisObsqBodyWrap">' +
 			'<div class="ocis-constraint-scroll">' +
 			'<table class="ocis-constraint-table ocis-obsq-table">' +
-			'<thead><tr><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
+			'<thead><tr><th class="ocis-obsq-topo-h" title="是否在当前拓扑图/最小供水网络内：✓ 在图内；网外 = 最小网络外；— = 不在拓扑图节点集合">拓扑</th><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
 			'<th>天数</th><th>点数</th><th>流量</th><th>水位</th><th>负值</th><th>绝对水位</th><th>问题</th>' +
 			'<th class="ocis-obsq-metric" title="纳什效率系数：选择重建结果后按日尺度（自然日平均）计算">NSE</th>' +
 			'<th class="ocis-obsq-metric" title="决定系数：日尺度 Pearson 相关系数的平方">R²</th>' +
@@ -1055,6 +1055,7 @@
 			'</div>' +
 			'<div class="ocis-obsq-foot-group is-actions">' +
 			'<button type="button" id="ocisObsqMinSupplyBtn" class="ocis-obsq-stylebtn" title="按实测数据计算最小供水网络并高亮图层">最小供水网络</button>' +
+			'<button type="button" id="ocisObsqBuildNetBtn" class="ocis-obsq-stylebtn" title="单独构建最小网络：可选实测数据之外的渠道，只取节制闸 + 松弛变量">构建最小网络…</button>' +
 			'<button type="button" id="ocisObsqBoundaryBtn" class="ocis-obsq-stylebtn" title="按最小供水网络用 SLP 求解完整边界流量方案">边界重建</button>' +
 			'<button type="button" id="ocisObsqNonlinearBtn" class="ocis-obsq-stylebtn" title="利用所选 SLP 结果，调用水动力模型与 PID 工具进行非线性边界重建">非线性重建</button>' +
 			'<button type="button" id="ocisObsqSimBtn" class="ocis-obsq-stylebtn" disabled title="把所选重建边界（result_opt 的 action_reconstruct_*.csv）作为 3D 仿真闸门目标，在 3D 界面自动开算">仿真</button>' +
@@ -1847,6 +1848,65 @@
 		requestAnimationFrame(function () { resizeChart(); });
 	}
 
+	/** 当前拓扑图节点集合（按名称归一化）+ 当前最小供水网络节点集合。 */
+	function topologySets() {
+		var nodes = Object.create(null);
+		var net = null;
+		try {
+			var g = gObj();
+			var graph = graphOf(g);
+			if (graph) {
+				var count = graph.numNodes || (graph.nodeTags ? graph.nodeTags.length : 0);
+				for (var i = 0; i < count; ++i) {
+					if (graph.nodeTags && graph.nodeTags[i] === undefined) continue;
+					var node = graph.getNode(i);
+					var props = (node && node.properties) || {};
+					var nm = normName(props.name || props.title || '');
+					if (nm) nodes[nm] = 1;
+				}
+			}
+		} catch (e) { /* ignore */ }
+		try {
+			if (window.OcisMinSupply && typeof window.OcisMinSupply.selection === 'function') {
+				var sel = window.OcisMinSupply.selection();
+				if (sel && sel.nodes && sel.nodes.length) {
+					net = Object.create(null);
+					sel.nodes.forEach(function (x) { var k = normName(x); if (k) net[k] = 1; });
+				}
+			}
+		} catch (e2) { /* ignore */ }
+		return { nodes: nodes, net: net };
+	}
+
+	function topoCellInfo(nodeName, sets) {
+		var key = normName(nodeName);
+		if (sets.net) {
+			if (sets.net[key]) return { label: '✓', cls: 'ocis-obsq-topo-in', title: '在最小供水网络（当前拓扑图）内' };
+			return { label: '网外', cls: 'ocis-obsq-topo-out', title: '在拓扑图中，但不在当前最小供水网络里（已隐藏/灰化）' };
+		}
+		if (sets.nodes[key]) return { label: '✓', cls: 'ocis-obsq-topo-in', title: '在拓扑图节点集合中（当前显示全拓扑）' };
+		return { label: '—', cls: 'ocis-obsq-topo-none', title: '不在当前拓扑图节点集合中' };
+	}
+
+	function applyTopoCell(td, nodeName, sets) {
+		if (!td) return;
+		var info = topoCellInfo(nodeName, sets);
+		td.textContent = info.label;
+		td.className = 'ocis-obsq-topo ' + info.cls;
+		td.title = info.title + '：' + nodeName;
+	}
+
+	/** 最小网络变化（图层应用/关闭）后刷新最左列。 */
+	function updateTopoCells() {
+		var rows = state.obsRows;
+		if (!rows) return;
+		var sets = topologySets();
+		Object.keys(rows).forEach(function (name) {
+			var rec = rows[name];
+			if (rec && rec.topoCell) applyTopoCell(rec.topoCell, name, sets);
+		});
+	}
+
 	function render(data) {
 		var body = document.getElementById('ocisObsqBody');
 		var summary = document.getElementById('ocisObsqSummary');
@@ -1886,6 +1946,7 @@
 			setStatus('该窗口内没有可对上模型节点的实测数据', true);
 			return;
 		}
+		var topoSets = topologySets();
 		items.forEach(function (it) {
 			var tr = document.createElement('tr');
 			tr.setAttribute('data-node', it.node || '');
@@ -1900,6 +1961,10 @@
 				it.abs == null ? '—' : it.abs,
 				(it.reasons && it.reasons.length) ? it.reasons.join('；') : ''
 			];
+			var topoCell = document.createElement('td');
+			topoCell.className = 'ocis-obsq-topo';
+			applyTopoCell(topoCell, it.node, topoSets);
+			tr.appendChild(topoCell);
 			cells.forEach(function (v, i) {
 				var td = document.createElement('td');
 				td.textContent = String(v == null ? '' : v);
@@ -1920,7 +1985,7 @@
 				tr.appendChild(td);
 				metricCells.push(td);
 			});
-			state.obsRows[it.node || ''] = { tr: tr, metricCells: metricCells };
+			state.obsRows[it.node || ''] = { tr: tr, metricCells: metricCells, topoCell: topoCell };
 			body.appendChild(tr);
 		});
 		setStatus('共 ' + items.length + ' 个节点有实测', false);
@@ -1993,6 +2058,16 @@
 				clearInterval(timer);
 			}
 		}, 60);
+
+		window.addEventListener('ocis-node-visibility', function () { updateTopoCells(); });
+		document.addEventListener('ocis-node-visibility', function () { updateTopoCells(); });
+		setInterval(function () {
+			var dlgEl = document.getElementById('ocisObsQualityDlg');
+			if (!dlgEl) return;
+			var win = dlgEl.closest ? dlgEl.closest('.ui-dialog') : null;
+			if (win && win.style.display === 'none') return;
+			updateTopoCells();
+		}, 1500);
 
 		document.addEventListener('click', function (ev) {
 			var t = ev.target;
