@@ -8,7 +8,7 @@
 (function ocisMinSupplyBuild() {
 	'use strict';
 
-	var state = { dlg: null, canals: null, loading: false, busy: false, built: null };
+	var state = { dlg: null, canals: null, loading: false, busy: false, built: null, base: null, baseLoading: false };
 
 	function caseName() {
 		try {
@@ -36,6 +36,10 @@
 		st.textContent = [
 			'#ocisMinSupBuildDlg{font:12px/1.45 "Source Sans 3","Microsoft YaHei",sans-serif}',
 			'#ocisMinSupBuildDlg .omsb-note{color:#8b8b98;font-size:11.5px;line-height:1.5;margin:0 0 8px}',
+			'#ocisMinSupBuildDlg .omsb-base{padding:4px 8px;margin:0 0 8px;border-radius:7px;background:rgba(34,197,94,.1);color:#3f6212;font-size:11.5px}',
+			'body.dark #ocisMinSupBuildDlg .omsb-base{background:rgba(34,197,94,.16);color:#bbf7d0}',
+			'#ocisMinSupBuildDlg .omsb-base.is-bad{background:rgba(239,68,68,.12);color:#b42318}',
+			'body.dark #ocisMinSupBuildDlg .omsb-base.is-bad{color:#fca5a5}',
 			'#ocisMinSupBuildDlg .omsb-bar{display:flex;gap:6px;align-items:center;margin-bottom:7px}',
 			'#ocisMinSupBuildDlg .omsb-bar input{flex:1;height:26px;padding:0 8px;border-radius:7px;border:1px solid rgba(120,120,140,.4);background:transparent;color:inherit;font:12px "Source Sans 3","Microsoft YaHei",sans-serif}',
 			'#ocisMinSupBuildDlg .omsb-mini{padding:2px 9px;border-radius:999px;border:1px solid rgba(91,77,184,.5);background:transparent;color:inherit;cursor:pointer;font-size:11px}',
@@ -65,8 +69,10 @@
 		var d = document.createElement('div');
 		d.id = 'ocisMinSupBuildDlg';
 		d.innerHTML = '' +
-			'<p class="omsb-note">勾选渠道 → 只取这些渠道的 <b>节制闸</b> 作为控制/边界节点，渠段按祖先闭包补齐到水源，' +
-			'节点只保留节制闸和水源；「松弛变量」写在网络里，边界重建默认沿用。可以选择<b>没有实测数据</b>的渠道。</p>' +
+			'<p class="omsb-note">先加载<b>实测最小网络</b>作为基础，再勾选要<b>额外增加</b>的渠道：这些渠道只取 <b>节制闸(type=4)</b> ' +
+			'作为控制/边界节点，渠段按祖先闭包补齐到水源（额外节点只含节制闸 + 水源，松弛变量按权重写入网络）。' +
+			'可以选择<b>没有实测数据</b>的渠道。</p>' +
+			'<div class="omsb-base" id="omsbBase">实测基础网络：读取中…</div>' +
 			'<div class="omsb-bar"><input type="search" id="omsbFilter" placeholder="筛选渠道…" autocomplete="off">' +
 			'<button type="button" class="omsb-mini" id="omsbAll">全选</button>' +
 			'<button type="button" class="omsb-mini" id="omsbGateOnly">仅选有节制闸</button>' +
@@ -123,6 +129,45 @@
 		});
 	}
 
+	/** 实测基础网络：prebuild dryRun（saveNetwork=false，不单独登记），拿 minSupply。 */
+	function loadBase() {
+		var c = caseName();
+		var host = document.getElementById('omsbBase');
+		if (!c) { if (host) host.textContent = '实测基础网络：请先打开工程'; return; }
+		if (state.baseLoading) return;
+		state.baseLoading = true;
+		if (host) { host.className = 'omsb-base'; host.textContent = '实测基础网络：计算中…'; }
+		var start = '', end = '';
+		var sEl = document.getElementById('ocisObsqStart');
+		var eEl = document.getElementById('ocisObsqEnd');
+		if (sEl && sEl.value) start = sEl.value + ' 00:00:00';
+		if (eEl && eEl.value) end = eEl.value + ' 23:59:59';
+		fetch('/api/opt-milp/prebuild-boundary', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ case: c, start: start, end: end, stepSec: 3600, dryRun: true, saveNetwork: false })
+		})
+			.then(function (r) { return r.json(); })
+			.then(function (res) {
+				if (!res || res.ok === false) throw new Error((res && res.error) || '计算失败');
+				var nodes = (res.minSupply && res.minSupply.nodes) || [];
+				var pools = (res.minSupply && res.minSupply.poolSources) || [];
+				state.base = { nodes: nodes, pools: pools };
+				if (host) {
+					host.className = 'omsb-base';
+					host.textContent = '实测基础网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点（构建时会在其基础上增加所选渠道）';
+				}
+			})
+			.catch(function (err) {
+				state.base = { nodes: [], pools: [] };
+				if (host) {
+					host.className = 'omsb-base is-bad';
+					host.textContent = '实测基础网络计算失败：' + (err && err.message ? err.message : err) + '（仍可只构建额外渠道）';
+				}
+			})
+			.then(function () { state.baseLoading = false; });
+	}
+
 	function loadCanals() {
 		var c = caseName();
 		if (!c) { toast('请先打开工程（URL 缺少 data=）', true); return; }
@@ -142,6 +187,7 @@
 
 	function build() {
 		if (state.busy) return;
+		if (state.baseLoading) { toast('实测基础网络还在计算，请稍候…', true); return; }
 		var c = caseName();
 		if (!c) { toast('请先打开工程', true); return; }
 		var canals = selectedCanals();
@@ -156,6 +202,10 @@
 		toast('正在按渠道构建最小网络…');
 		var body = { case: c, canals: canals, slackWeight: slack, activate: true };
 		if (name) body.name = name;
+		if (state.base) {
+			body.baseNodes = state.base.nodes || [];
+			body.basePoolSources = state.base.pools || [];
+		}
 		fetch('/api/opt-milp/min-supply/build', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -174,6 +224,10 @@
 					}
 				} catch (eApply) { /* 图层失败不影响已保存的网络 */ }
 				toast('已构建并设为当前网络：' + (net.summary || data.summary));
+				if (data.baseNodes != null) {
+					toast('实测基础 ' + data.basePools + ' 渠段/' + data.baseNodes + ' 节点 + 额外 ' +
+						data.extraPools + ' 渠段/' + data.extraNodes + ' 节点 → ' + (net.summary || data.summary));
+				}
 				try { window.dispatchEvent(new CustomEvent('ocis-node-visibility')); } catch (eEv) { /* ignore */ }
 				if (window.OcisMinSupplyManager && state.dlg) { /* 管理窗口下次打开自动刷新 */ }
 			})
@@ -204,6 +258,7 @@
 			d.style.cssText = 'position:fixed;left:50%;top:80px;transform:translateX(-50%);z-index:13100;background:#1c1d26;color:#e8e8ef;border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:12px;width:min(740px,92vw);max-height:82vh;overflow:auto';
 		}
 		loadCanals();
+		loadBase();
 	}
 
 	document.addEventListener('click', function (ev) {

@@ -1015,7 +1015,7 @@
 			'<div class="ocis-obsq-body" id="ocisObsqBodyWrap">' +
 			'<div class="ocis-constraint-scroll">' +
 			'<table class="ocis-constraint-table ocis-obsq-table">' +
-			'<thead><tr><th class="ocis-obsq-topo-h" title="是否在当前拓扑图/最小供水网络内：✓ 在图内；网外 = 最小网络外；— = 不在拓扑图节点集合">拓扑</th><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
+			'<thead><tr><th class="ocis-obsq-topo-h" title="是否在完整拓扑图中：✓ 在图节点集合里；— 不在（站名没有匹配到拓扑图节点）">拓扑</th><th>等级</th><th>模型节点</th><th>实测站</th><th>覆盖</th>' +
 			'<th>天数</th><th>点数</th><th>流量</th><th>水位</th><th>负值</th><th>绝对水位</th><th>问题</th>' +
 			'<th class="ocis-obsq-metric" title="纳什效率系数：选择重建结果后按日尺度（自然日平均）计算">NSE</th>' +
 			'<th class="ocis-obsq-metric" title="决定系数：日尺度 Pearson 相关系数的平方">R²</th>' +
@@ -1848,10 +1848,9 @@
 		requestAnimationFrame(function () { resizeChart(); });
 	}
 
-	/** 当前拓扑图节点集合（按名称归一化）+ 当前最小供水网络节点集合。 */
+	/** 完整拓扑图节点集合（按名称归一化）。 */
 	function topologySets() {
 		var nodes = Object.create(null);
-		var net = null;
 		try {
 			var g = gObj();
 			var graph = graphOf(g);
@@ -1861,31 +1860,21 @@
 					if (graph.nodeTags && graph.nodeTags[i] === undefined) continue;
 					var node = graph.getNode(i);
 					var props = (node && node.properties) || {};
-					var nm = normName(props.name || props.title || '');
+					// 最小网络图层会把非网络节点的 name 换成零宽占位符，真实名字存在 __ocisSupplyName
+					var rawName = String(props.name || props.title || '').replace(/\u200b/g, '').trim();
+					var savedName = String(props.__ocisSupplyName || '').replace(/\u200b/g, '').trim();
+					var nm = normName(savedName || rawName);
 					if (nm) nodes[nm] = 1;
 				}
 			}
 		} catch (e) { /* ignore */ }
-		try {
-			if (window.OcisMinSupply && typeof window.OcisMinSupply.selection === 'function') {
-				var sel = window.OcisMinSupply.selection();
-				if (sel && sel.nodes && sel.nodes.length) {
-					net = Object.create(null);
-					sel.nodes.forEach(function (x) { var k = normName(x); if (k) net[k] = 1; });
-				}
-			}
-		} catch (e2) { /* ignore */ }
-		return { nodes: nodes, net: net };
+		return { nodes: nodes };
 	}
 
 	function topoCellInfo(nodeName, sets) {
 		var key = normName(nodeName);
-		if (sets.net) {
-			if (sets.net[key]) return { label: '✓', cls: 'ocis-obsq-topo-in', title: '在最小供水网络（当前拓扑图）内' };
-			return { label: '网外', cls: 'ocis-obsq-topo-out', title: '在拓扑图中，但不在当前最小供水网络里（已隐藏/灰化）' };
-		}
-		if (sets.nodes[key]) return { label: '✓', cls: 'ocis-obsq-topo-in', title: '在拓扑图节点集合中（当前显示全拓扑）' };
-		return { label: '—', cls: 'ocis-obsq-topo-none', title: '不在当前拓扑图节点集合中' };
+		if (sets.nodes[key]) return { label: '✓', cls: 'ocis-obsq-topo-in', title: '在拓扑图节点集合中（完整拓扑，不是最小网络）' };
+		return { label: '—', cls: 'ocis-obsq-topo-none', title: '不在拓扑图节点集合中（站名未匹配到图节点）' };
 	}
 
 	function applyTopoCell(td, nodeName, sets) {
@@ -2059,8 +2048,8 @@
 			}
 		}, 60);
 
+		// 拓扑图是渐进加载的，打开窗口时节点可能还没到齐；定期校准最左「拓扑」列。
 		window.addEventListener('ocis-node-visibility', function () { updateTopoCells(); });
-		document.addEventListener('ocis-node-visibility', function () { updateTopoCells(); });
 		setInterval(function () {
 			var dlgEl = document.getElementById('ocisObsQualityDlg');
 			if (!dlgEl) return;
