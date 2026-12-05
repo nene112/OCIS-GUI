@@ -363,8 +363,12 @@
 					metricInfo = '，匹配度 ' + Math.round(mO.fit * 100) + '%' + (typeof mO.smoothness === 'number' ? (' · 平滑 ' + mO.smoothness) : '');
 				}
 				var netInfo = res.useMinSupply ? ' · 最小供水网络' : '';
+				var missingGates = Array.isArray(res.notInEdgesGates) ? res.notInEdgesGates : [];
+				var missingInfo = missingGates.length
+					? ('；另 ' + missingGates.length + ' 个 Gates.ini 闸不在 edges 拓扑、不参与重建：' + missingGates.slice(0, 6).join('、') + (missingGates.length > 6 ? ' 等' : ''))
+					: '';
 				setStatus('边界重建完成：' + nGate + ' 闸 × ' + nTime + ' 时段' + blockInfo + metricInfo + netInfo +
-					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）', false);
+					(file ? ('，方案 ' + file) : '') + '（需水表 ' + (res.demandFile || '') + '）' + missingInfo, false);
 				// 新结果自动进下拉框并选中（分块重建优先用合并后的文件）
 				refreshReconFiles((res.job && res.job.files && res.job.files[0]) || relFile || '');
 				if (window.console && console.log) {
