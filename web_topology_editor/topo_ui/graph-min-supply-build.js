@@ -135,13 +135,27 @@
 		var host = document.getElementById('omsbBase');
 		if (!c) { if (host) host.textContent = '实测基础网络：请先打开工程'; return; }
 		if (state.baseLoading) return;
-		state.baseLoading = true;
-		if (host) { host.className = 'omsb-base'; host.textContent = '实测基础网络：计算中…'; }
 		var start = '', end = '';
 		var sEl = document.getElementById('ocisObsqStart');
 		var eEl = document.getElementById('ocisObsqEnd');
 		if (sEl && sEl.value) start = sEl.value + ' 00:00:00';
 		if (eEl && eEl.value) end = eEl.value + ' 23:59:59';
+		// 同一案例 + 同一时间窗的直接复用（5 分钟）；避免每次打开窗口都重新拉观测库
+		var baseKey = c + '|' + start + '|' + end;
+		if (state.base && state.baseKey === baseKey && state.baseAt && (Date.now() - state.baseAt < 5 * 60 * 1000)) {
+			if (host) {
+				host.className = 'omsb-base';
+				host.textContent = '实测基础网络：' + state.base.pools.length + ' 渠段 / ' + state.base.nodes.length + ' 节点（缓存，构建时会在其基础上增加所选渠道）';
+			}
+			return;
+		}
+		state.baseLoading = true;
+		var t0 = Date.now();
+		if (host) { host.className = 'omsb-base'; host.textContent = '实测基础网络：计算中… 0s'; }
+		var timer = setInterval(function () {
+			if (!host) return;
+			host.textContent = '实测基础网络：计算中… ' + Math.round((Date.now() - t0) / 1000) + 's';
+		}, 500);
 		fetch('/api/opt-milp/prebuild-boundary', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -153,19 +167,27 @@
 				var nodes = (res.minSupply && res.minSupply.nodes) || [];
 				var pools = (res.minSupply && res.minSupply.poolSources) || [];
 				state.base = { nodes: nodes, pools: pools };
+				state.baseKey = baseKey;
+				state.baseAt = Date.now();
+				var ms = res.timing && res.timing.totalMs != null ? res.timing.totalMs : (Date.now() - t0);
 				if (host) {
 					host.className = 'omsb-base';
-					host.textContent = '实测基础网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点（构建时会在其基础上增加所选渠道）';
+					host.textContent = '实测基础网络：' + pools.length + ' 渠段 / ' + nodes.length + ' 节点（' +
+						(res.obs && res.obs.matched != null ? res.obs.matched : '?') + ' 站 · ' + (ms / 1000).toFixed(1) + 's，构建时会在其基础上增加所选渠道）';
 				}
 			})
 			.catch(function (err) {
 				state.base = { nodes: [], pools: [] };
 				if (host) {
 					host.className = 'omsb-base is-bad';
-					host.textContent = '实测基础网络计算失败：' + (err && err.message ? err.message : err) + '（仍可只构建额外渠道）';
+					var secs = Math.round((Date.now() - t0) / 1000);
+					host.textContent = '实测基础网络计算失败（' + secs + 's）：' + (err && err.message ? err.message : err) + '（仍可只构建额外渠道）';
 				}
 			})
-			.then(function () { state.baseLoading = false; });
+			.then(function () {
+				state.baseLoading = false;
+				if (timer) clearInterval(timer);
+			});
 	}
 
 	function loadCanals() {
