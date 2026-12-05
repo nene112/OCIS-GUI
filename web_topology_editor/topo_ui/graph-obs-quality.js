@@ -302,8 +302,8 @@
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
-				case: caseN, start: start, end: end, stepSec: 3600, timeoutSec: 900,
-				saveNetwork: false, slackWeight: rp.slackWeight,
+				case: caseN, start: start, end: end, stepSec: rp.stepSec, timeoutSec: 1800,
+				saveNetwork: false, slackWeight: rp.slackWeight, obsWeight: rp.obsWeight,
 				iterations: rp.iterations, minFit: rp.minFit, blockHours: rp.blockHours
 			})
 		}).then(function (r) { startProgressPoll(); return r; }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
@@ -550,6 +550,8 @@
 		if (!file) { el.textContent = ''; el.title = ''; return; }
 		var p = file.params || {};
 		var parts = [];
+		if (p.stepSec) parts.push('时间步 ' + (p.stepSec % 3600 === 0 ? (p.stepSec / 3600) + 'h' : (p.stepSec / 60) + 'min'));
+		if (p.obsWeight != null) parts.push('跟踪权重 ' + Number(p.obsWeight).toFixed(2));
 		if (p.slackWeight != null) parts.push('松弛 ' + p.slackWeight);
 		if (p.iterations != null) parts.push('迭代 ' + p.iterations);
 		if (p.minFit != null) parts.push('最小匹配 ' + p.minFit);
@@ -1032,11 +1034,18 @@
 		dlg.className = 'ocis-constraint-dlg ocis-obsq-dlg';
 		dlg.innerHTML = '' +
 			'<div class="ocis-constraint-head ocis-obsq-head">' +
+			'<div class="ocis-obsq-range">' +
+			'<span class="ocis-obsq-caption">时间窗口</span>' +
 			'<input type="date" id="ocisObsqStart" title="开始日期">' +
-			'<span>~</span>' +
+			'<span class="ocis-obsq-tilde">–</span>' +
 			'<input type="date" id="ocisObsqEnd" title="结束日期">' +
-			'<button type="button" id="ocisObsqApply">分析</button>' +
-			'<input type="search" id="ocisObsqSearch" placeholder="搜索节点/实测站…" title="按模型节点名或实测站名过滤下表" style="margin-left:8px;width:180px">' +
+			'<button type="button" id="ocisObsqApply" class="ocis-obsq-primary">分析</button>' +
+			'</div>' +
+			'<div class="ocis-obsq-search-wrap">' +
+			'<svg class="ocis-obsq-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>' +
+			'<input type="search" id="ocisObsqSearch" placeholder="搜索模型节点或实测站" title="按模型节点名或实测站名过滤下表；⌘/Ctrl+F 聚焦" autocomplete="off">' +
+			'<span id="ocisObsqSearchCount" class="ocis-obsq-searchcount"></span>' +
+			'</div>' +
 			'</div>' +
 			'<div class="ocis-obsq-meta">' +
 			'<div class="ocis-obsq-summary" id="ocisObsqSummary">' +
@@ -1072,6 +1081,18 @@
 			'<span id="ocisObsqReconHint"></span>' +
 			'<span id="ocisObsqReconMeta" class="ocis-obsq-reconmeta" title="该重建结果实际使用的权重/网络/匹配度"></span>' +
 			'</div>' +
+			'<div class="ocis-obsq-params" id="ocisObsqParams">' +
+			'<div class="ocis-obsq-params-head"><span>边界重建参数</span><small>时间步 · 流量/实测软约束权重 · 迭代与分块</small></div>' +
+			'<div class="ocis-obsq-params-grid">' +
+			'<label class="ocis-obsq-field" title="重建求解时间步；越小越细但越慢"><span>时间步</span><select id="ocisObsqStepSec" title="原生 SLP 目前支持 ≥1h 的步长；小于 1h（30/15 分钟）会触发求解器崩溃，故不提供"><option value="3600">1 小时</option><option value="7200">2 小时</option><option value="10800">3 小时</option><option value="21600">6 小时</option></select></label>' +
+			'<label class="ocis-obsq-field" title="流量与实测的软约束权重：0=优先贴合流量/取水口，1=优先贴合实测节制闸过流"><span>跟踪权重</span><span class="ocis-obsq-fieldrow"><input id="ocisObsqObsWeight" type="range" min="0" max="1" step="0.05" value="0.50"><output id="ocisObsqObsWeightVal">0.50</output></span></label>' +
+			'<label class="ocis-obsq-field" title="每个渠段入/出流松弛变量的权重，越大越强制水量平衡；0 关闭"><span>松弛权重</span><input id="ocisObsqSlackWeight" type="number" min="0" step="100" value="5000"></label>' +
+			'<label class="ocis-obsq-field" title="每块最多重解次数（1-4）"><span>迭代次数</span><input id="ocisObsqIterations" type="number" min="1" max="4" step="1" value="2"></label>' +
+			'<label class="ocis-obsq-field" title="加权匹配度达到该值即停止迭代"><span>最小匹配度</span><input id="ocisObsqMinFit" type="number" min="0" max="1" step="0.01" value="0.85"></label>' +
+			'<label class="ocis-obsq-field" title="每个求解块的小时数（上限 168h）"><span>分块</span><input id="ocisObsqBlockHours" type="number" min="1" max="168" step="1" value="168"></label>' +
+			'</div>' +
+			'<small class="ocis-obsq-fieldnote">跟踪权重用于迭代选优：fit =（1−w）×流量拟合 + w×实测拟合；w=0 只看流量，w=1 只看实测。原生 SLP 目前仅支持 ≥1 小时的步长（更小步长会崩溃）。</small>' +
+			'</div>' +
 			'<details style="padding:0"><summary>非线性边界重建参数（水动力 + PID）</summary>' +
 			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
 			'<label style="margin-left:10px">试算时长(h，0=全时段) <input id="ocisNonlinear_hours" type="number" min="0" step="1" value="0" style="width:65px"></label>' +
@@ -1081,13 +1102,7 @@
 				return '<label>' + p[1] + ' <input id="ocisNonlinear_' + p[0] + '" type="number" min="0" step="any" value="' + p[2] + '" style="width:65px"></label>';
 			}).join('') + '</div><small>以所选 SLP 结果为初值。勾选每段侧向边界后，用下游闸前水深修正本段净分水/补水，主闸指令保留 SLP；否则修正同闸流量上限。先预热，再对比基线、PID 重建和独立回放。SLP 的 dN 汇总不重复下发。</small></details>' +
 			'<div class="ocis-constraint-foot ocis-obsq-foot">' +
-			'<div class="ocis-obsq-foot-group" style="gap:8px">' +
-			'<span class="ocis-obsq-reconlabel" title="边界重建参数：松弛权重越大越强制水量平衡（0=关闭松弛）；迭代/最小匹配度/分块小时影响求解次数与效果">重建参数</span>' +
-			'<label title="每个渠段入/出流松弛变量的权重，越大越强制水量平衡；0 关闭">松弛权重 <input id="ocisObsqSlackWeight" type="number" min="0" step="100" value="5000" style="width:70px"></label>' +
-			'<label title="每块最多重解次数（1-4）">迭代 <input id="ocisObsqIterations" type="number" min="1" max="4" step="1" value="2" style="width:48px"></label>' +
-			'<label title="匹配度达到该值即停止迭代（0-1）">最小匹配度 <input id="ocisObsqMinFit" type="number" min="0" max="1" step="0.01" value="0.85" style="width:62px"></label>' +
-			'<label title="每个求解块的小时数（上限 168h）">分块(h) <input id="ocisObsqBlockHours" type="number" min="1" max="168" step="1" value="168" style="width:56px"></label>' +
-			'</div>' +
+			'' +
 			'<div class="ocis-obsq-foot-group">' +
 			'<label><input type="checkbox" id="ocisObsqPaint" checked> 图上着色</label>' +
 			'<label><input type="checkbox" id="ocisObsqMissing"> 标出无实测节点</label>' +
@@ -1116,9 +1131,24 @@
 		dlg.querySelector('#ocisObsqApply').addEventListener('click', function () { load(true); });
 		var searchEl = dlg.querySelector('#ocisObsqSearch');
 		if (searchEl) searchEl.addEventListener('input', applyObsqSearch);
-		['ocisObsqSlackWeight', 'ocisObsqIterations', 'ocisObsqMinFit', 'ocisObsqBlockHours'].forEach(function (id) {
+		['ocisObsqStepSec', 'ocisObsqObsWeight', 'ocisObsqSlackWeight', 'ocisObsqIterations', 'ocisObsqMinFit', 'ocisObsqBlockHours'].forEach(function (id) {
 			var el = dlg.querySelector('#' + id);
 			if (el) el.addEventListener('change', readRebuildParams);
+		});
+		var obsWEl = dlg.querySelector('#ocisObsqObsWeight');
+		if (obsWEl) {
+			obsWEl.addEventListener('input', function () {
+				var out = document.getElementById('ocisObsqObsWeightVal');
+				if (out) out.textContent = Number(obsWEl.value || 0).toFixed(2);
+				readRebuildParams();
+			});
+		}
+		// ⌘/Ctrl+F 聚焦搜索
+		dlg.addEventListener('keydown', function (ev) {
+			if ((ev.metaKey || ev.ctrlKey) && String(ev.key || '').toLowerCase() === 'f') {
+				var s = document.getElementById('ocisObsqSearch');
+				if (s) { ev.preventDefault(); s.focus(); s.select(); }
+			}
 		});
 		loadRebuildParams();
 		dlg.querySelector('#ocisObsqPaint').addEventListener('change', function (ev) {
@@ -1387,12 +1417,19 @@
 
 	function readRebuildParams() {
 		function num(id, def) { var el = document.getElementById(id); var v = el ? Number(el.value) : NaN; return isFinite(v) ? v : def; }
+		var stepEl = document.getElementById('ocisObsqStepSec');
+		var stepSec = stepEl ? Number(stepEl.value) : 3600;
+		if (!isFinite(stepSec) || stepSec < 60) stepSec = 3600;
 		var p = {
+			stepSec: stepSec,
+			obsWeight: Math.max(0, Math.min(1, num('ocisObsqObsWeight', 0.5))),
 			slackWeight: num('ocisObsqSlackWeight', 5000),
 			iterations: Math.max(1, Math.min(4, num('ocisObsqIterations', 2))),
 			minFit: Math.max(0, Math.min(1, num('ocisObsqMinFit', 0.85))),
 			blockHours: Math.max(1, Math.min(168, num('ocisObsqBlockHours', 168)))
 		};
+		var out = document.getElementById('ocisObsqObsWeightVal');
+		if (out) out.textContent = p.obsWeight.toFixed(2);
 		try { localStorage.setItem(REBUILD_PARAMS_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
 		return p;
 	}
@@ -1401,10 +1438,12 @@
 		var p = null;
 		try { p = JSON.parse(localStorage.getItem(REBUILD_PARAMS_KEY) || 'null'); } catch (e) { p = null; }
 		if (!p) return;
-		[['ocisObsqSlackWeight', 'slackWeight'], ['ocisObsqIterations', 'iterations'], ['ocisObsqMinFit', 'minFit'], ['ocisObsqBlockHours', 'blockHours']].forEach(function (pair) {
+		[['ocisObsqStepSec', 'stepSec'], ['ocisObsqObsWeight', 'obsWeight'], ['ocisObsqSlackWeight', 'slackWeight'], ['ocisObsqIterations', 'iterations'], ['ocisObsqMinFit', 'minFit'], ['ocisObsqBlockHours', 'blockHours']].forEach(function (pair) {
 			var el = document.getElementById(pair[0]);
 			if (el && p[pair[1]] != null) el.value = p[pair[1]];
 		});
+		var out = document.getElementById('ocisObsqObsWeightVal');
+		if (out && p.obsWeight != null) out.textContent = Number(p.obsWeight).toFixed(2);
 	}
 
 	function applyObsqSearch() {
@@ -1420,7 +1459,7 @@
 			if (hit) shown += 1;
 		});
 		var hint = document.getElementById('ocisObsqSearchCount');
-		if (hint) hint.textContent = q ? ('匹配 ' + shown + ' 行') : '';
+		if (hint) hint.textContent = q ? (shown + ' / ' + rows.length) : '';
 	}
 
 	function setStatus(text, bad) {
