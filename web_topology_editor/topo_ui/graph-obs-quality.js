@@ -488,6 +488,45 @@
 		if (dlg) dlg.classList.toggle('has-recon', has);
 	}
 
+	/** rel → /api/schedule-files 的那一行（sidecar 补全的 metricsTable / network / metricsBlocks 都在里面）。 */
+	function reconFileOf(rel) {
+		var files = state.recon.files || [];
+		for (var i = 0; i < files.length; ++i) {
+			if (files[i] && files[i].rel === rel) return files[i];
+		}
+		return null;
+	}
+
+	/**
+	 * 套用“该重建结果当时用的网络拓扑”（sidecar 的 network 字段）。
+	 * 与「最小供水网络」图层共用同一套 keep 规则；旧结果没有 network 就什么都不做，保持原状态。
+	 */
+	function applyReconNetwork(file) {
+		var net = file && file.network;
+		if (!net || !Array.isArray(net.nodes) || !net.nodes.length) return false;
+		var caseN = caseName();
+		var pools = Array.isArray(net.poolSources) ? net.poolSources.slice() : [];
+		var nodes = net.nodes.slice();
+		var set = Object.create(null);
+		nodes.forEach(function (n) { if (n) set[n] = true; });
+		// 图层不在时 state.minSupply 仍让 fallback 画布画青色虚线外圈（与实测最小供水网络同口径）
+		state.minSupply = { on: true, nodes: set, pools: pools.length };
+		if (window.OcisMinSupply && typeof window.OcisMinSupply.applyNetwork === 'function') {
+			try {
+				window.OcisMinSupply.applyNetwork(
+					{ caseName: caseN, poolSources: pools, nodes: nodes },
+					{ summary: '重建结果网络 · ' + nodes.length + ' 节点', source: 'recon-result' }
+				);
+			} catch (e) { /* 图层异常不阻断指标展示 */ }
+		}
+		try {
+			sessionStorage.setItem('ocisMinSupplySelection', JSON.stringify({
+				caseName: caseN, poolSources: pools, nodes: nodes
+			}));
+		} catch (e) { /* ignore */ }
+		return true;
+	}
+
 	/** 拉 result_opt 里的重建结果（action_reconstruct_* / block_reconstruct_* / action_td_reconstruct-*）。
 	 *  新文件在前；preferred 命中就选中它，否则选最新一个。 */
 	function refreshReconFiles(preferred) {
@@ -530,6 +569,8 @@
 				sel.selectedIndex = idx >= 0 ? idx : 0;
 				state.recon.rel = sel.value;
 				showReconMetaFor(state.recon.rel);
+				// 选中重建结果时把该结果当时的网络拓扑一起套上（旧结果无 network 则不动作）
+				applyReconNetwork(reconFileOf(state.recon.rel));
 				updateReconBtn();
 				// 选中重建结果后自动把全表指标算出来
 				if (state.recon.rel && state.items.length) computeMetricsForRel(state.recon.rel);
@@ -542,13 +583,16 @@
 			});
 	}
 
-	/** 显示所选重建结果“实际使用的权重/网络/指标”（来自 manifest，服务端跟踪记录）。 */
+	/** 显示所选重建结果“实际使用的权重/网络/指标”（来自 manifest / sidecar，服务端跟踪记录）。 */
 	function showReconMetaFor(rel) {
 		var el = document.getElementById('ocisObsqReconMeta');
 		if (!el) return;
-		var file = (state.recon.files || []).filter(function (f) { return f.rel === rel; })[0];
+		var file = reconFileOf(rel);
 		if (!file) { el.textContent = ''; el.title = ''; return; }
 		var p = file.params || {};
+		var net = file.network || null;
+		var netHasNodes = !!(net && Array.isArray(net.nodes) && net.nodes.length);
+		var netName = (net && net.name) || file.networkName || '';
 		var parts = [];
 		if (p.stepSec) parts.push('时间步 ' + (p.stepSec % 3600 === 0 ? (p.stepSec / 3600) + 'h' : (p.stepSec / 60) + 'min'));
 		if (p.obsWeight != null) parts.push('跟踪权重 ' + Number(p.obsWeight).toFixed(2));
@@ -556,14 +600,45 @@
 		if (p.iterations != null) parts.push('迭代 ' + p.iterations);
 		if (p.minFit != null) parts.push('最小匹配 ' + p.minFit);
 		if (p.blockHours) parts.push('分块 ' + p.blockHours + 'h');
-		if (file.blocks) parts.push('块数 ' + file.blocks);
-		if (file.networkName) parts.push('网络 ' + file.networkName);
+		// 块数：优先 sidecar 的 metricsBlocks 条数，其次旧的 blocks 字段；二者同源，只显示一次
+		var blockCount = (Array.isArray(file.metricsBlocks) && file.metricsBlocks.length)
+			? file.metricsBlocks.length
+			: file.blocks;
+		if (blockCount) parts.push('块数 ' + blockCount);
+		var netSha = (net && net.edgesSha256) || (file.topology && file.topology.edgesSha256) || '';
+		if (netHasNodes) {
+			var netPart = '网络 ' + (netName || '（未命名）') + '（' + net.nodes.length + ' 节点';
+			if (netSha) netPart += ' · 边 sha ' + String(netSha).slice(0, 8);
+			netPart += '）';
+			parts.push(netPart);
+		} else if (netName) {
+			parts.push('网络 ' + netName);
+		}
 		if (file.metrics && file.metrics.fit != null) parts.push('匹配度 ' + (Number(file.metrics.fit) * 100).toFixed(0) + '%');
 		if (file.metrics && file.metrics.fitObs != null) parts.push('观测拟合 ' + Number(file.metrics.fitObs).toFixed(2));
 		if (file.obsMatched != null) parts.push('实测表 ' + file.obsMatched + (file.obsUsed != null ? ' · 重建用 ' + file.obsUsed : ''));
 		if (file.savedAt) parts.push('保存 ' + String(file.savedAt).replace('T', ' ').slice(0, 19));
-		el.textContent = parts.length ? ('权重记录：' + parts.join(' · ')) : '权重记录：旧结果无参数元数据';
-		el.title = JSON.stringify({ params: file.params, network: file.networkName, metrics: file.metrics }, null, 2);
+		// sidecar 缺网络：旧结果（或尚未补全）明确提示，避免误以为网络丢了
+		var noNetHint = (!netHasNodes && !netName) ? '旧结果未存网络拓扑' : '';
+		if (parts.length) {
+			el.textContent = '权重记录：' + parts.join(' · ') + (noNetHint ? (' · ' + noNetHint) : '');
+		} else {
+			el.textContent = '权重记录：旧结果无参数元数据' + (noNetHint ? (' · ' + noNetHint) : '');
+		}
+		el.title = JSON.stringify({
+			params: file.params,
+			network: netHasNodes ? {
+				name: net.name || file.networkName || '',
+				networkNodes: net.networkNodes != null ? net.networkNodes : net.nodes.length,
+				poolSources: net.poolSources || [],
+				edgesSha256: netSha
+			} : (file.networkName || null),
+			topology: file.topology || null,
+			metrics: file.metrics,
+			metricsBlocks: (file.metricsBlocks || []).length,
+			metaFromSidecar: !!file.metaFromSidecar,
+			metaRel: file.metaRel || ''
+		}, null, 2);
 	}
 
 	function onReconSelectChange() {
@@ -571,6 +646,7 @@
 		if (!sel) return;
 		state.recon.rel = sel.value || '';
 		showReconMetaFor(state.recon.rel);
+		applyReconNetwork(reconFileOf(state.recon.rel));
 		state.recon.plan = null;
 		state.recon.planRel = '';
 		state.recon.column = '';
@@ -900,11 +976,25 @@
 		});
 	}
 
-	/** 选中重建结果后算全表指标：先读方案，再按节点并发拉实测过程线，日聚合后算 NSE/R²/KGE。 */
+	/** 选中重建结果后算全表指标：先读方案，再按节点并发拉实测过程线，日聚合后算 NSE/R²/KGE。
+	 *  新结果（sidecar 有 metricsTable）直接读元数据，不再重算；旧结果仍走实时计算。 */
 	function computeMetricsForRel(rel) {
 		if (!rel || !state.items.length) { clearMetricCells(); return Promise.resolve(); }
 		var w = state.window || {};
 		var key = rel + '|' + (w.start || '') + '|' + (w.end || '');
+		// 重建结果自带指标表：直接填，不 loadReconPlan、不拉 /api/obs-quality/series
+		var metaFile = reconFileOf(rel);
+		var metricsTable = metaFile && metaFile.metricsTable;
+		if (metricsTable && typeof metricsTable === 'object' && !Array.isArray(metricsTable) &&
+				Object.keys(metricsTable).length) {
+			state.metrics.token += 1; // 作废还在路上的实时计算，避免旧请求回来覆盖
+			state.metrics.busy = false;
+			state.metrics.key = key;
+			state.metrics.rows = metricsTable;
+			fillMetricCells(metricsTable);
+			setReconHint('重建指标来自结果元数据（无需重算）', false);
+			return Promise.resolve();
+		}
 		if (state.metrics.key === key && state.metrics.rows) {
 			fillMetricCells(state.metrics.rows);
 			return Promise.resolve();
@@ -2258,7 +2348,15 @@
 		reload: function () { return load(true); },
 		setPaint: function (on) { state.paint = !!on; },
 		getItems: function () { return state.items.slice(); },
-		gradeColor: GRADE_COLOR
+		gradeColor: GRADE_COLOR,
+		// headless 验收用：重建结果元数据 / 指标来源
+		getReconFiles: function () { return (state.recon.files || []).slice(); },
+		getReconRel: function () { return state.recon.rel || ''; },
+		getMetricsRows: function () { return state.metrics.rows; },
+		getMetricsHint: function () {
+			var el = document.getElementById('ocisObsqReconHint');
+			return el ? el.textContent : '';
+		}
 	};
 
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
