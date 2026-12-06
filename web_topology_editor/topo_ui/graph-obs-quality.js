@@ -1188,7 +1188,7 @@
 			'<label><input id="ocisNonlinear_reachExchange" type="checkbox"' + (caseName() === 'htyj' ? ' checked' : '') + '> 每渠段一对侧向补水/分水（复用已有，缺少新增；独立保存模型）</label>' +
 			'<label style="margin-left:10px">试算时长(h，0=全时段) <input id="ocisNonlinear_hours" type="number" min="0" step="1" value="0" style="width:65px"></label>' +
 			'<div style="display:flex;flex-wrap:wrap;gap:8px;padding:6px 0">' +
-			[['kp', 'Kp', 40], ['ki', 'Ki', 2], ['kd', 'Kd', 0], ['maxDq', '每控制步最大ΔQ', 0.1],
+			[['kp', 'Kp', 10], ['ki', 'Ki', 0.2], ['kd', 'Kd', 0], ['maxDq', '每控制步最大ΔQ', 0.02],
 			 ['warmupHours', '预热(h，12–24)', 12], ['controlSec', '控制步长(s)', 3600], ['solverSec', '求解步长(s)', 4]].map(function (p) {
 				return '<label>' + p[1] + ' <input id="ocisNonlinear_' + p[0] + '" type="number" min="0" step="any" value="' + p[2] + '" style="width:65px"></label>';
 			}).join('') + '</div><small>以所选 SLP 结果为初值。勾选每段侧向边界后，用下游闸前水深修正本段净分水/补水，主闸指令保留 SLP；否则修正同闸流量上限。先预热，再对比基线、PID 重建和独立回放。SLP 的 dN 汇总不重复下发。</small></details>' +
