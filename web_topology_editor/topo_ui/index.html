@@ -349,6 +349,11 @@
     padding:4px;border-radius:10px;display:flex;flex-direction:column;gap:2px;background:rgba(255,255,255,.98);
     border:1px solid var(--border);box-shadow:0 16px 34px -18px rgba(16,18,28,.55)}
   body.dark #ocisNodeResultBar .onr-menu{background:rgba(30,31,42,.98);border-color:rgba(255,255,255,.14)}
+  /* hidden 属性只是 UA 的 [hidden]{display:none}，会被作者侧的 display:flex 盖掉：
+     空下拉框（450×10 空白横条）、空图例行、隐藏后的供水网络 chip 都会继续占位。显式关掉。 */
+  #ocisNodeResultBar .onr-menu[hidden],
+  .nv-node-card .nvc-chart-legend[hidden],
+  .ocis-min-supply-chip[hidden]{display:none}
   #ocisNodeResultBar .onr-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;
     padding:5px 7px;border-radius:7px;font:12px/1.35 "Source Sans 3","Microsoft YaHei",sans-serif;color:inherit;cursor:pointer}
   #ocisNodeResultBar .onr-item:hover,#ocisNodeResultBar .onr-item.is-active{background:rgba(91,77,184,.14)}
@@ -1014,7 +1019,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261206-spatial71-obsq50-meta1</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261208-spatial71-obsq50-meta1-hidden1</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
