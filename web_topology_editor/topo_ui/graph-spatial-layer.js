@@ -26,6 +26,8 @@
 	var SHOW_ATTRACT_KEY = 'ocisShowAttractLayerV2';
 	var ATTRACT_K_KEY = 'ocisAttractK';
 	var FORCE_KIND_KEY = 'ocisForceKinds';
+	/** 空间分布「粘住」标记（sessionStorage）：用户点开后，刷新/换案例也不自动解除。 */
+	var STICKY_KEY = 'ocisSpatialSticky';
 	var OVERLAY_ID = 'ocis-spatial-overlay';
 	var FORCE_KINDS = ['shp', 'canal', 'stub'];
 	var FORCE_KIND_COLOR = {
@@ -129,6 +131,25 @@
 		if (localStorage.getItem(SHOW_SHP_KEY) === '0') showShpLayer = false;
 		if (localStorage.getItem(SHOW_ATTRACT_KEY) === '0') showAttractLayer = false;
 	} catch (e0) { /* ignore */ }
+
+	/**
+	 * 空间分布粘住：用户手动点开后记 sessionStorage。页面刷新、切换案例（整页重载）、
+	 * 工具栏重绘都不会解除；只有用户再点一次「空间分布」才解除。
+	 */
+	function stickyOn() {
+		try { return sessionStorage.getItem(STICKY_KEY) === '1'; } catch (e) { return false; }
+	}
+	function setSticky(on) {
+		try {
+			if (on) sessionStorage.setItem(STICKY_KEY, '1');
+			else sessionStorage.removeItem(STICKY_KEY);
+		} catch (e) { /* ignore */ }
+	}
+	/** Canvas 2D 回退激活时，空间分布由 canvas2d-fallback 的 2D 版接管并负责自动恢复。 */
+	function fallback2dOn() {
+		var fb = document.getElementById('fallback');
+		return !!(fb && fb.classList.contains('fallback-2d-on'));
+	}
 
 	function caseName() {
 		if (typeof window.__ocisCurrentCaseName === 'function') {
@@ -2306,10 +2327,36 @@
 		}
 	}
 
-	function stopSpatialAttract() {
+	/**
+	 * 按钮状态看门狗：Vue 重绘工具栏 / 换案例后按钮 DOM 会被重建，active 类与「空间分布中」
+	 * 文案会丢，看起来像被自动解除；只要 spatialActive 还成立就持续补回。
+	 */
+	var spatialButtonWatch = 0;
+	function startSpatialButtonWatch() {
+		if (spatialButtonWatch) return;
+		spatialButtonWatch = setInterval(function () {
+			if (!spatialActive) return;
+			var btn = document.getElementById('ocisSpatialLayout');
+			if (!btn) return;
+			btn.disabled = false;
+			if (!btn.classList.contains('active')) btn.classList.add('active');
+			var label = btn.querySelector('.ocis-spatial-label');
+			if (label && label.textContent !== '空间分布中') label.textContent = '空间分布中';
+		}, 800);
+	}
+	function stopSpatialButtonWatch() {
+		if (spatialButtonWatch) {
+			clearInterval(spatialButtonWatch);
+			spatialButtonWatch = 0;
+		}
+	}
+
+	/** keepSticky=true 只用于「自动恢复失败」：保留用户点开过的意图，下次加载继续尝试。 */
+	function stopSpatialAttract(keepSticky) {
 		spatialActive = false;
 		spatialPaused = false;
 		stopSpatialWatchdog();
+		stopSpatialButtonWatch();
 		restorePhysics();
 		unpinAllNodes();
 		clearFrozenNodes();
@@ -2317,6 +2364,7 @@
 		applyHierarchicalAttractors._warned = false;
 		lastShpDelta = { x: 0, y: 0 };
 		restoreCameraZoomMin();
+		if (!keepSticky) setSticky(false);
 		// Keep tick wrap + stub clamp; only GIS hierarchy stops.
 	}
 
@@ -2390,6 +2438,8 @@
 		softenPhysicsForSpatial();
 		unpinAllNodes();
 		setSpatialButtonActive(true);
+		setSticky(true);
+		startSpatialButtonWatch();
 		showAttractLayer = true;
 		persistFlags();
 		startPaintLoop();
@@ -2732,19 +2782,24 @@
 		try { (ev.currentTarget || overlay).releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
 	}
 
-	async function runSpatial() {
+	async function runSpatial(opts) {
+		opts = opts || {};
+		var auto = !!opts.auto;
 		if (busy) return;
-		// Toggle off if already attracting
+		// Toggle off if already attracting（只允许用户手动点击解除；自动恢复不会把自己关掉）
 		if (spatialActive) {
+			if (auto) return;
 			stopSpatialAttract();
 			return;
 		}
 		var name = caseName();
 		if (!name) {
+			if (auto) return;
 			alert('请先选择案例');
 			return;
 		}
 		if (!gObj() || !graphOf(gObj())) {
+			if (auto) return;
 			alert('拓扑图尚未加载完成');
 			return;
 		}
@@ -2862,9 +2917,10 @@
 			lastSpatialError = (err && err.message) ? err.message : String(err);
 			console.warn('spatial layout failed', err, lastShpUrl);
 			report('spatial-start-fail', { error: lastSpatialError, shpUrl: lastShpUrl });
-			stopSpatialAttract();
+			// 自动恢复失败保留 sticky（下次加载继续尝试），手动点开失败则正常清态。
+			stopSpatialAttract(auto);
 			spatialToast('空间分布布局失败：' + lastSpatialError, true);
-			alert('空间分布布局失败：' + lastSpatialError);
+			if (!auto) alert('空间分布布局失败：' + lastSpatialError);
 		} finally {
 			setBusy(false);
 			if (spatialActive) setSpatialButtonActive(true);
@@ -3236,7 +3292,28 @@
 		}, 500);
 	}
 
+	/**
+	 * 页面加载后若上次「空间分布」是开着的（sessionStorage sticky），图就绪后自动恢复。
+	 * Canvas 2D 回退由 canvas2d-fallback 的 2D 版负责恢复，这里检测到回退就让位。
+	 */
+	function autoResumeSpatial() {
+		if (!stickyOn()) return;
+		var tries = 0;
+		var timer = setInterval(function () {
+			tries += 1;
+			if (fallback2dOn()) { clearInterval(timer); return; }
+			var g = gObj();
+			if (!g || !graphOf(g)) {
+				if (tries > 75) clearInterval(timer);
+				return;
+			}
+			clearInterval(timer);
+			if (!spatialActive) runSpatial({ auto: true });
+		}, 400);
+	}
+
 	wireUi();
+	autoResumeSpatial();
 	if (overlayWanted()) {
 		startPaintLoop();
 		if (showShpLayer || (showAttractLayer && forceKindOn('shp'))) ensureShpData();
@@ -3267,6 +3344,7 @@
 			var matchedNodes = countMatchedNodes();
 			return {
 				active: spatialActive,
+				sticky: stickyOn(),
 				paused: spatialPaused,
 				busy: busy,
 				targets: Object.keys(forceTargets || {}).length,

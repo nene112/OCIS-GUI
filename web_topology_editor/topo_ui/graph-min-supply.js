@@ -30,6 +30,22 @@
 	};
 	var MIN_SRC_KEY = 'ocisMinSupplySource';
 
+	/**
+	 * 图层「节点」：默认勾选。取消勾选时给 body 加 ocis-nodes-off，
+	 * 由 index.html 的 CSS 隐藏 #graph-canvas / #fallback-canvas —— 节点与边都不展示。
+	 */
+	var nodesVisible = true;
+
+	function applyNodesVisible(on) {
+		nodesVisible = !!on;
+		try { document.body.classList.toggle('ocis-nodes-off', !nodesVisible); } catch (e) { /* ignore */ }
+		syncLayerChecks();
+	}
+
+	function setNodesVisible(on) {
+		applyNodesVisible(!!on);
+	}
+
 	try {
 		if (localStorage.getItem(OUTSIDE_KEY) === '1') state.showOutside = true;
 	} catch (e) { /* ignore */ }
@@ -392,6 +408,7 @@
 				center: settingsOn('ocisToggleScaleCenter')
 			};
 		var map = {
+			nodes: nodesVisible,
 			shp: !!flags.shp,
 			attract: !!flags.attract,
 			center: !!flags.center,
@@ -574,6 +591,7 @@
 			'<button type="button" class="ocis-min-supply-chip ocis-layer-btn" id="ocisLayerToggle" title="图层管理">图层</button>' +
 			'<div class="ocis-layer-menu" id="ocisLayerMenu" hidden>' +
 			'<div class="ocis-layer-title">显示</div>' +
+			'<label><input type="checkbox" data-layer="nodes" checked> 节点</label>' +
 			'<label><input type="checkbox" data-layer="shp"> SHP</label>' +
 			'<label><input type="checkbox" data-layer="attract"> 吸引虚线</label>' +
 			'<label><input type="checkbox" data-layer="center"> 缩放中心</label>' +
@@ -606,7 +624,8 @@
 			}
 			var key = box.getAttribute('data-layer');
 			var spatial = window.__ocisSpatial;
-			if (key === 'shp' && spatial && spatial.setShowShpLayer) spatial.setShowShpLayer(!!box.checked);
+			if (key === 'nodes') applyNodesVisible(!!box.checked);
+			else if (key === 'shp' && spatial && spatial.setShowShpLayer) spatial.setShowShpLayer(!!box.checked);
 			else if (key === 'attract' && spatial && spatial.setShowAttractLayer) spatial.setShowAttractLayer(!!box.checked);
 			else if (key === 'center' && spatial && spatial.setShowScaleCenter) spatial.setShowScaleCenter(!!box.checked);
 			else if (key === 'shp') clickSettings('ocisToggleShpLayer');
@@ -636,6 +655,12 @@
 			menu.hidden = true;
 		});
 		syncLayerChecks();
+		applyNodesVisible(nodesVisible);
+		// 供其它扩展/排障读取和程序化控制（默认勾选 = 显示节点与边）。
+		window.__ocisNodesLayer = {
+			isVisible: function () { return nodesVisible; },
+			setVisible: setNodesVisible
+		};
 	}
 
 	function fetchMinSupply(caseName, file) {

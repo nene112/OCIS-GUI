@@ -620,6 +620,12 @@
   }
   .ocis-layer-menu button.ocis-layer-action:hover{background:rgba(91,77,184,.1)}
   body.dark .ocis-layer-menu button.ocis-layer-action{color:#c7d2fe;border-color:rgba(129,140,248,.5)}
+  /* 图层 →「节点」：取消勾选时隐藏拓扑画布，节点与边都不展示（WebGPU 与 Canvas 2D 回退同一规则）。 */
+  body.ocis-nodes-off #graph-canvas,
+  body.ocis-nodes-off #fallback-canvas{
+    visibility:hidden !important;
+    pointer-events:none !important;
+  }
   .ocis-net-count{
     position:absolute;left:8px;top:72px;z-index:13;height:28px;
     display:flex;align-items:center;gap:10px;padding:0 8px;
@@ -1019,7 +1025,7 @@
         <span id="ocisLayoutLabel">布局</span>
         <i class="ph-caret-down-bold"></i>
       </button>
-      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261208-spatial71-obsq50-meta1-hidden1</span>
+      <span id="ocisBuildStamp" title="topo-ui 构建号" style="flex:0 0 auto;font-size:10px;opacity:.55;padding:0 4px;color:var(--text-dim);white-space:nowrap;">build 20261213-spatial72-nodes2</span>
       <div class="sep"></div>
       <button class="btn" :class="{ active: layoutRunning }" @click="toggleLayout">
         <i :class="layoutRunning ? 'ph-pause-bold' : 'ph-play-bold'"></i>
@@ -2936,10 +2942,10 @@
     });
   })();
   </script>
-  <script src="/canvas2d-fallback.js?v=7"></script>
+  <script src="/canvas2d-fallback.js?v=9"></script>
   <script src="/topo_ui/graph-export-png.js"></script>
   <script src="/topo_ui/graph-live-api.js"></script>
-  <script src="/topo_ui/graph-spatial-layer.js?v=71"></script>
+  <script src="/topo_ui/graph-spatial-layer.js?v=72"></script>
   <script src="/topo_ui/graph-node-size.js"></script>
   <script src="/topo_ui/graph-node-hovercard.js?v=22"></script>
   <script>
@@ -3046,8 +3052,8 @@
   <script src="/js/nvScheduleHeatmap.js?v=20261118year1"></script>
   <script src="/js/nvDataAssimilation.js?v=20260923e"></script>
   <script src="/js/nvDataAssimUi.js?v=20261119assim1"></script>
-  <script src="/js/nvOptMilp.js?v=20261202preview5"></script>
-  <script src="/topo_ui/graph-min-supply.js?v=17"></script>
+  <script src="/js/nvOptMilp.js?v=20261208slpmetrics1"></script>
+  <script src="/topo_ui/graph-min-supply.js?v=18"></script>
   <script src="/topo_ui/graph-opt-schedule.js?v=21"></script>
   <script src="/topo_ui/graph-data-assim.js?v=2"></script>
   <script src="/topo_ui/graph-schedule-editor.js?v=4"></script>

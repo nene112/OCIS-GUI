@@ -19,6 +19,18 @@
 	var canvas;
 	var ctx;
 	var spatial2d = null;
+	/** 空间分布「粘住」标记（与 graph-spatial-layer 共用 sessionStorage）；2D 回退加载后自动恢复。 */
+	var STICKY_KEY = 'ocisSpatialSticky';
+
+	function stickyOn() {
+		try { return sessionStorage.getItem(STICKY_KEY) === '1'; } catch (e) { return false; }
+	}
+	function setSticky(on) {
+		try {
+			if (on) sessionStorage.setItem(STICKY_KEY, '1');
+			else sessionStorage.removeItem(STICKY_KEY);
+		} catch (e) { /* ignore */ }
+	}
 
 	function caseName() {
 		var q = new URLSearchParams(window.location.search).get('data');
@@ -404,6 +416,8 @@
 			if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
 			build(data);
 			resize();
+			// 上次「空间分布」是开着的（sticky）：2D 回退同样自动恢复，不因刷新/换案例解除。
+			if (stickyOn() && spatial2d) spatial2d.start();
 		} catch (err) {
 			var hint = document.getElementById('fallback2dHint');
 			if (hint) hint.textContent = '无法加载拓扑：' + (err.message || err);
@@ -427,6 +441,7 @@
 			zoom: 1,
 			strength: 1,
 			raf: 0,
+			watch: 0,
 			err: ''
 		};
 
@@ -596,18 +611,43 @@
 					btn().classList.add('active');
 					btn().title = 'Canvas 2D 空间分布：' + sp.anchors.length + ' 个锚点（再点停止）';
 				}
+				setSticky(true);
+				startWatch();
 				if (!sp.raf) sp.raf = requestAnimationFrame(tick);
 				return true;
 			});
 		}
 
+		/** 按钮状态看门狗：Vue 重绘工具栏后 active 类会丢，看起来像被自动解除；只要还在吸就补回。 */
+		function startWatch() {
+			if (sp.watch) return;
+			sp.watch = setInterval(function () {
+				if (!sp.active) return;
+				var b = btn();
+				if (!b) return;
+				if (!b.classList.contains('active')) b.classList.add('active');
+				var label = b.querySelector('.ocis-spatial-label');
+				if (label && label.textContent !== '空间分布中') label.textContent = '空间分布中';
+			}, 800);
+		}
+		function stopWatch() {
+			if (sp.watch) {
+				clearInterval(sp.watch);
+				sp.watch = 0;
+			}
+		}
+
 		function stop() {
 			sp.active = false;
+			stopWatch();
+			setSticky(false);
 			if (sp.raf) cancelAnimationFrame(sp.raf);
 			sp.raf = 0;
 			if (btn()) {
 				btn().classList.remove('active');
 				btn().title = 'SHP→节制→渠段→内边界 层级吸引（再点停止）';
+				var label = btn().querySelector('.ocis-spatial-label');
+				if (label) label.textContent = '空间分布';
 			}
 			draw();
 		}
@@ -628,6 +668,7 @@
 		});
 
 		return {
+			start: start,
 			toggle: toggle,
 			stop: stop,
 			isActive: function () { return sp.active; },
